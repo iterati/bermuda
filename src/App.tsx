@@ -2,7 +2,7 @@
 // the picked chip's knobs, the modulators, the macros, MIDI and the bank. The controls edit one side, A or B; every
 // change is instant, and so is MIDI, which plays the side being edited and the fader.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { hear, newEar, newReacts, parseReacts, type Reacts } from './audio'
+import { hear, hit, newEar, newReacts, parseReacts, type Reacts } from './audio'
 import { listen, type Input, type Source } from './listen'
 import { LOOKS } from './looks'
 import {
@@ -88,6 +88,8 @@ const REACTS = 'bermuda.listen'
 const LATE = 2000 // ms past its time a walk on the beat waits for a kick before it steps anyway
 const HEAR_EVERY = 10 // ms between the ear's hearings
 const ON_BEAT = 0.15 // seconds after a kick that a walk on the beat takes as on it
+const DROP_FADE = 0.4 // seconds the new look takes to come in on a drop, near enough a cut
+const CALM = 2 // in a breakdown the walk steps this many times slower, and the look holds up to this many spans
 
 // What this browser keeps under a key, parsed: a store that fails its parse is set aside whole, so the next save
 // does not write over what did parse.
@@ -179,7 +181,10 @@ export function App() {
     (source: Source) => {
       setStarting(true)
       setInput(null)
-      listen(source, () => setInput(null))
+      listen(source, () => {
+        setInput(null)
+        setError('listening stopped: the sound it was hearing ended (sharing stopped, or the input went)')
+      })
         .then(
           (next) => {
             Object.assign(ear, newEar())
@@ -468,6 +473,7 @@ export function App() {
     walkBack,
     toggleWalk,
     onBeat: !!input && reacts.beat,
+    onMix: !!input && reacts.mix,
   })
   useEffect(() => {
     now.current = {
@@ -489,22 +495,30 @@ export function App() {
       walkBack,
       toggleWalk,
       onBeat: !!input && reacts.beat,
+      onMix: !!input && reacts.mix,
     }
   })
   // the walk steps at its pace while the picture runs, and the look changes once it has held its time, unless
-  // the walk stays; on the beat, each waits for a kick (LATE at most)
+  // the walk stays; on the beat, each waits for a kick (LATE at most). Following the mix, a breakdown calms it
+  // (slower steps, the look held for the drop, CALM spans at most) and the drop brings a new look in at once.
   useEffect(() => {
     if (!walk.on) return
+    let dropped = ear.lastDrop
     const t = setInterval(() => {
-      const { running, walk, stepWalk, changeLook, fading, onBeat } = now.current
+      const { running, walk, stepWalk, changeLook, fading, onBeat, onMix } = now.current
       if (!running) return
       const at = performance.now()
-      const kicked = !onBeat || ear.time - ear.lastOnset < ON_BEAT
+      if (onMix && ear.lastDrop !== dropped) {
+        dropped = ear.lastDrop
+        if (ear.time - ear.lastDrop < 1) return walk.stay || fading ? stepWalk('reroll') : changeLook(DROP_FADE)
+      }
+      const calm = onMix && ear.heard.breakdown
+      const kicked = !onBeat || ear.time - Math.max(ear.lastOnset, ear.lastHit) < ON_BEAT
       const due = (since: number, seconds: number) =>
         at - since >= seconds * 1000 && (kicked || at - since >= seconds * 1000 + LATE)
-      if (due(walked.current.last, PACES[walk.pace])) stepWalk()
+      if (due(walked.current.last, PACES[walk.pace] * (calm ? CALM : 1))) stepWalk()
       const span = SPANS[walk.span]
-      if (!walk.stay && !fading && due(walked.current.landed, span)) changeLook(span)
+      if (!walk.stay && !fading && due(walked.current.landed, span * (calm ? CALM : 1))) changeLook(span)
     }, 50)
     return () => clearInterval(t)
   }, [walk.on, ear])
@@ -661,6 +675,7 @@ export function App() {
       else if (e.key === 'f' || e.key === 'F') fullscreen()
       else if (e.key === 'l') toggleLoop()
       else if (e.key === 'r') saveReacts({ ...reacts, on: !reacts.on })
+      else if (e.key === 'k') hit(ear)
       else if (e.key === 'w') now.current.toggleWalk()
       else if (e.key === 'n') now.current.stepWalk()
       else if (e.key === 'c') now.current.changeLook(SKIP_FADE)
@@ -689,6 +704,7 @@ export function App() {
     moveFader,
     reacts,
     saveReacts,
+    ear,
   ])
 
   const bank = (
@@ -930,7 +946,7 @@ export function App() {
           <span className="dim keys">
             Tab hides · F full screen · E edit · Space pause · 1-0 looks · [ ] presets · ← → chips · ↑ ↓ knob · M MIDI
             learn · S save · P preset · A B side · , . fader · X swap · L loop · W walk · N step · C new look · Z back ·
-            T stay · &lt; &gt; pace · R react
+            T stay · &lt; &gt; pace · R react · K kick
           </span>
         </header>
         {error && (

@@ -21,12 +21,20 @@ export type Live = {
   smooth: Map<string, number> // glided knob bases by address, glided modulator outputs by target
   drift: number // the contour's ring phase, in radians
   colour: number // the palette's running index
+  spin: number // the turn the music has given the frame, in degrees (audio.ts)
   ease: Map<string, Ease> // knobs blending to a new value over a set time, as the walk moves them, by address
 }
 // A knob's blend: from where it was drawn, to its value, over seconds with left to go (smoothstep).
 export type Ease = { from: number; seconds: number; left: number }
 
-export const newLive = (): Live => ({ phases: new Map(), smooth: new Map(), drift: 0, colour: 0, ease: new Map() })
+export const newLive = (): Live => ({
+  phases: new Map(),
+  smooth: new Map(),
+  drift: 0,
+  colour: 0,
+  spin: 0,
+  ease: new Map(),
+})
 
 // Each knob the step from before to after moves blends there over seconds on the live clock, from where it was
 // drawn, the short way round on a knob that comes round (PERIOD); a hand move later blends on to the hand's value.

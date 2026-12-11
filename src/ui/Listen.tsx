@@ -48,11 +48,16 @@ export function Listen(p: Props) {
     if (!CAN_LISTEN) return
     audioInputs().then(setDevices, () => {})
   }, [p.input])
-  // the tempo heard, a few times a second
+  // the tempo heard and where the mix is, a few times a second
   const [tempo, setTempo] = useState<number>()
+  const [part, setPart] = useState('')
   useEffect(() => {
     if (!p.input) return
-    const t = setInterval(() => setTempo(p.ear.heard.bpm), 500)
+    const t = setInterval(() => {
+      const { heard, time, lastDrop } = p.ear
+      setTempo(heard.bpm)
+      setPart(time - lastDrop < 3 ? 'drop!' : heard.breakdown ? 'breakdown' : 'groove')
+    }, 250)
     return () => clearInterval(t)
   }, [p.input, p.ear])
   const r = p.reacts
@@ -71,6 +76,12 @@ export function Listen(p: Props) {
           <span className="listen-source" title={p.input.label}>
             ♪ {p.input.label}
           </span>
+          <b
+            className={`part ${part === 'drop!' ? 'drop' : part}`}
+            title="where the mix is: groove, breakdown (no kick for a while) or the drop"
+          >
+            {part}
+          </b>
           <button className="mini" onClick={p.onStop}>
             stop
           </button>
@@ -168,6 +179,13 @@ export function Listen(p: Props) {
         <label className="check" title="the walk's steps and changes of look land on a kick">
           <input type="checkbox" checked={r.beat} onChange={() => set({ beat: !r.beat })} />
           walk on the beat
+        </label>
+        <label
+          className="check"
+          title="the walk follows the mix: in a breakdown it steps slower and holds the look, and on the drop a new look comes in at once"
+        >
+          <input type="checkbox" checked={r.mix} onChange={() => set({ mix: !r.mix })} />
+          drops change the look
         </label>
       </div>
     </div>

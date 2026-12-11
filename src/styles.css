@@ -932,3 +932,18 @@ kbd {
   color: var(--dim);
   text-align: center;
 }
+.part {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 8px;
+  color: var(--dim);
+  border: 1px solid var(--edge);
+}
+.part.drop {
+  color: #1a1a1a;
+  background: rgba(255, 200, 120, 0.9);
+}
+.part.breakdown {
+  color: #cfe9ff;
+}
