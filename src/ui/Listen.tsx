@@ -102,10 +102,13 @@ export function Listen(p: Props) {
               className="mini"
               disabled={p.starting}
               onClick={() => p.onListen({ kind: 'computer' })}
-              title="the music playing on this computer: share your entire screen with 'Share system audio' ticked (or a tab with its audio)"
+              title="the music playing on this computer, no mic: in the box, pick Entire screen, click the screen, and switch on 'Also share system audio' at the bottom"
             >
               🖥 this computer
             </button>
+          )}
+          {!CAN_HEAR_COMPUTER && (
+            <span className="dim">this computer&apos;s sound: open bermuda in Chrome or Edge</span>
           )}
           <button
             className="mini"

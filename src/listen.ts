@@ -15,7 +15,13 @@ export type Input = {
 const RAW = { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
 
 export const CAN_LISTEN = typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia
-export const CAN_HEAR_COMPUTER = typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getDisplayMedia
+// only Chrome and Edge (Chromium) share a screen's sound: Firefox and Safari share the picture alone
+export const CAN_HEAR_COMPUTER =
+  typeof navigator !== 'undefined' &&
+  !!navigator.mediaDevices?.getDisplayMedia &&
+  !!(navigator as { userAgentData?: { brands: { brand: string }[] } }).userAgentData?.brands.some(
+    (b) => b.brand === 'Chromium',
+  )
 
 // The audio inputs this browser lets the page name (their names come once it has let it listen).
 export async function audioInputs(): Promise<{ id: string; name: string }[]> {
@@ -56,15 +62,23 @@ export async function listen(source: Source, onEnd: () => void): Promise<Input> 
           ? await navigator.mediaDevices.getUserMedia({
               audio: source.deviceId ? { ...RAW, deviceId: { exact: source.deviceId } } : RAW,
             })
-          : await navigator.mediaDevices.getDisplayMedia({
-              video: true,
-              audio: RAW,
+          : // the picker opens on Entire screen, the one place Chrome offers the system's sound (its switch at
+            // the picker's foot); a window shares none, a tab only its own
+            await navigator.mediaDevices.getDisplayMedia({
+              video: { displaySurface: 'monitor' },
+              audio: true,
               systemAudio: 'include',
+              windowAudio: 'system',
+              monitorTypeSurfaces: 'include',
+              selfBrowserSurface: 'exclude',
+              preferCurrentTab: false,
             } as DisplayMediaStreamOptions)
       const track = stream.getAudioTracks()[0]
       if (!track)
         throw new Error(
-          "no sound came with it: share your entire screen with 'Share system audio' ticked, or a tab with 'Share tab audio'",
+          "no sound came with what you shared. Try again, pick 'Entire screen', click the screen, and switch on " +
+            "'Also share system audio' at the bottom of the box before Share. (A window never brings its sound; " +
+            "music in a browser tab can be shared as that tab with 'Also share tab audio' on.)",
         )
       track.addEventListener('ended', onEnd)
       // the picture shared alongside is not wanted, but stopping it can stop the sound with it in some browsers
