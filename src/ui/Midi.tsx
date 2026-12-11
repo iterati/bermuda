@@ -2,7 +2,8 @@
 // to its knob, to give pickup as a fader, or to drop), the A/B fader's control, and the app's buttons (each to
 // drop), and learning a button.
 import { useState } from 'react'
-import { HAS_MIDI, keyOf, label, mappingOf, positionOf, same, unmap, waiting, type Learning } from '../midi'
+import { HAS_MIDI, keyOf, label, mappingOf, positionOf, same, surfaceOf, unmap, waiting, type Learning } from '../midi'
+import { HELP } from '../play'
 import type { Controls, MidiTarget, Scene, TriggerTarget } from '../scene'
 import { useCtl } from './controls'
 import { short } from './Knob'
@@ -39,6 +40,7 @@ export function Midi({ connected, inputs, onConnect, looks, controls, fader, onC
     ? { slot: Number(button.slice(5)) }
     : { mode: button as 'stage' | 'edit' }
   const learningPicked = !!learning && same(learning, picked)
+  const known = [...new Set(inputs.map((i) => surfaceOf(i)?.name).filter((n): n is string => !!n))]
   return (
     <div className="panel-block">
       <div className="block-title">
@@ -55,6 +57,14 @@ export function Midi({ connected, inputs, onConnect, looks, controls, fader, onC
           </button>
         )}
       </div>
+      {known.map((name) => (
+        <div className="midi-help" key={name}>
+          <b>{name}</b>
+          {HELP[name].map((line) => (
+            <div key={line}>{line}</div>
+          ))}
+        </div>
+      ))}
       {learning && (
         <div className="midi-learning">
           <span>

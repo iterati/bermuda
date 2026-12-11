@@ -90,6 +90,19 @@ export function stopsFromCosine(name: string, count: number): Stop[] {
   })
 }
 
+// Stops from sRGB colours ('#rrggbb'), evenly spaced, each segment mixed straight through OKLab: a palette of
+// exact colours, for the flat looks.
+export function stopsFromHex(hexes: string[]): Stop[] {
+  return hexes.map((hex, i) => {
+    const [L, C, h] = srgbToOklch([1, 3, 5].map((j) => parseInt(hex.slice(j, j + 2), 16) / 255) as Vec3)
+    return {
+      at: i / hexes.length,
+      lch: [{ value: round(L) }, { value: round(Math.min(C, 0.37)) }, { value: Math.round(h) }],
+      mix: 'straight',
+    }
+  })
+}
+
 const round = (v: number) => Math.round(v * 1000) / 1000
 
 // The palette at index t, as the shader's palette() works it out, for the controls' gradient bar.

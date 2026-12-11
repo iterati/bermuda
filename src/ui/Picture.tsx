@@ -4,8 +4,10 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { snapLoop } from '../loop'
 import { morph } from '../morph'
+import { rateOf, type Deck } from '../deck'
 import { advance, type Live } from '../motion'
 import { createRenderer } from '../render'
+import { fadeAt, type Fade } from '../walk'
 import type { Edge, Scene } from '../scene'
 
 export type Side = 'a' | 'b'
@@ -13,16 +15,20 @@ type Props = {
   pair: Record<Side, Scene>
   side: Side
   fader: number
+  fade?: Fade | null // the walk's fade across, drawn in place of the fader until it lands
   edge: Edge
   bpm: number
   running: boolean
   lives: Record<Side, Live>
+  decks: Record<Side, Deck> // each side's clock runs at its deck's rate
   onLive: (scene: Scene) => void
+  onFps: (fps: number) => void // the frames drawn a second, counted over a second or more
+  onDoubleClick?: () => void
 }
 
 export function Picture(props: Props) {
   const canvas = useRef<HTMLCanvasElement>(null)
-  const { pair, bpm, lives } = props
+  const { pair, bpm, lives, decks } = props
   // each side as it plays, snapped to its loop
   const snapped = useMemo(() => ({ a: snapLoop(pair.a, bpm), b: snapLoop(pair.b, bpm) }), [pair, bpm])
   const latest = useRef({ ...props, snapped })
@@ -40,12 +46,21 @@ export function Picture(props: Props) {
     fit.observe(el)
     let frame = 0
     let last = performance.now()
+    let since = last
+    let counted = 0
     let raf = requestAnimationFrame(function tick(now) {
-      const { snapped, side, fader, edge, bpm, running, onLive } = latest.current
+      const { snapped, side, edge, bpm, running, onLive, onFps } = latest.current
+      const fader = latest.current.fade ? fadeAt(latest.current.fade, now) : latest.current.fader
+      counted++
+      if (now - since >= 1000) {
+        onFps((counted * 1000) / (now - since))
+        since = now
+        counted = 0
+      }
       const dt = running ? Math.min(0.1, (now - last) / 1000) : 0
       last = now
-      const a = advance(snapped.a, lives.a, dt, bpm)
-      const b = advance(snapped.b, lives.b, dt, bpm)
+      const a = advance(snapped.a, lives.a, dt * rateOf(decks.a, dt), bpm)
+      const b = advance(snapped.b, lives.b, dt * rateOf(decks.b, dt), bpm)
       if (fader <= 0) renderer.draw(a, lives.a)
       else if (fader >= 1) renderer.draw(b, lives.b)
       else {
@@ -59,6 +74,6 @@ export function Picture(props: Props) {
       cancelAnimationFrame(raf)
       fit.disconnect()
     }
-  }, [lives])
-  return <canvas ref={canvas} className="picture" />
+  }, [lives, decks])
+  return <canvas ref={canvas} className="picture" onDoubleClick={props.onDoubleClick} />
 }

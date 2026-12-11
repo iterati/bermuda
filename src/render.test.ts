@@ -8,7 +8,8 @@ import { build, type Rollup } from 'vite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { findLevel, removeLevel } from './edit'
 import { snapLoop } from './loop'
-import { LOOKS } from './looks'
+import { ARCHIVE, LOOKS as BANK } from './looks'
+const LOOKS = ARCHIVE
 import { morph } from './morph'
 import { advance, applyPreset, newLive, update } from './motion'
 import type { Toward } from './render'
@@ -35,7 +36,12 @@ beforeAll(async () => {
     },
   })) as Rollup.RollupOutput[]
   const code = out[0].output[0].code
-  const chrome = execFileSync('sh', ['-c', 'command -v chromium'], { encoding: 'utf8' }).trim()
+  // CHROME names a browser; else Chrome where Windows installs it, else chromium on the path
+  const chrome =
+    process.env.CHROME ??
+    (process.platform === 'win32'
+      ? 'C:/Program Files/Google/Chrome/Application/chrome.exe'
+      : execFileSync('sh', ['-c', 'command -v chromium'], { encoding: 'utf8' }).trim())
   browser = await puppeteer.launch({
     executablePath: chrome,
     args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
@@ -113,7 +119,7 @@ describe('the one shader', () => {
     expect(ok).toBe(true)
   })
 
-  const cases = LOOKS.flatMap((look) => [
+  const cases = [...BANK, ...ARCHIVE].flatMap((look) => [
     { name: look.name, scene: look },
     ...look.presets.map((p) => ({ name: `${look.name} / ${p.name}`, scene: applyPreset(look, p) })),
   ])
@@ -125,6 +131,52 @@ describe('the one shader', () => {
       expect(finite, `at ${t} s`).toBe(true)
       expect(mean, `mean at ${t} s`).toBeGreaterThan(0.01)
       expect(spread, `spread at ${t} s`).toBeGreaterThan(0.01)
+    }
+  })
+})
+
+describe('a print finish', () => {
+  // every pixel within a hair of paper or one of the inks
+  const inksOnly = async (scene: Scene) => {
+    const plain = update(scene, (d) => {
+      d.post.finish!.grain.value = 0
+      d.post.finish!.scanlines.value = 0
+    })
+    const { paper, inks } = plain.post.finish!
+    const allowed = [paper, ...inks].map((hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255))
+    const live = newLive()
+    const px = await pixels(advance(plain, live, 7.3, 60), live.drift, live.colour)
+    const seen = new Set<number>()
+    for (let i = 0; i < px.length; i += 4) {
+      const at = allowed.findIndex((c) => furthest(c, px.slice(i, i + 3)) < 1e-3)
+      expect(at, `pixel ${i / 4}: ${px.slice(i, i + 3)}`).toBeGreaterThanOrEqual(0)
+      seen.add(at)
+    }
+    return seen
+  }
+
+  it('dithers to the paper and the inks alone, using more than one', async () => {
+    expect((await inksOnly(look('Retro - Pocket screen'))).size).toBeGreaterThan(1)
+    expect((await inksOnly(look('Retro - CGA'))).size).toBeGreaterThan(1)
+  })
+
+  it('prints a poster in the paper and the inks alone, using more than one', async () => {
+    expect((await inksOnly(look('Retro - Atomic age'))).size).toBeGreaterThan(1)
+    expect((await inksOnly(look('Retro - Psychedelic poster'))).size).toBeGreaterThan(1)
+  })
+
+  it('prints a dark picture as bare paper, whatever the finish', async () => {
+    for (const kind of ['benday', 'halftone', 'poster', 'dither'] as const) {
+      const dark = update(look('Retro - Sunday funnies'), (d) => {
+        d.levels.forEach((l) => (l.weight.value = 0))
+        d.contour.radialWeight.value = 3
+        d.line.width.value = 0.0002
+        d.post.finish = { ...d.post.finish!, kind, grain: { value: 0 }, scanlines: { value: 0 } }
+      })
+      const px = await pixels(dark, 0, 0)
+      const paper = [0xf3, 0xea, 0xd2].map((v) => v / 255)
+      const corner = px.slice(0, 3)
+      expect(furthest(corner, paper), kind).toBeLessThan(0.02)
     }
   })
 })

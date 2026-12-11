@@ -4,8 +4,10 @@ import { createContext, useContext, type ReactNode } from 'react'
 import { COSINES, css, paletteAt, stopsFromCosine } from '../colour'
 import { addSubChain, duplicateLevel, findLevel, moveLevel, newId, prune, removeLevel, unlink } from '../edit'
 import {
+  FINISHES,
   hardRange,
   LINES,
+  MAX_INKS,
   MAX_STOPS,
   MAX_VARIANTS,
   MIXES,
@@ -13,6 +15,7 @@ import {
   STAR_N,
   VARIATIONS,
   type Address,
+  type Finish,
   type Level,
   type Scene,
 } from '../scene'
@@ -167,7 +170,75 @@ function PostSection() {
         onChange={(v) => edit((d) => (d.post.aa = v))}
       />
       <Knob label="gamma" at="post.gamma" />
+      <FinishControls />
     </Group>
+  )
+}
+
+// a finish as it starts: the comic's four inks on newsprint
+const newFinish = (kind: Finish['kind']): Finish => ({
+  kind,
+  size: { value: 6 },
+  density: { value: 1 },
+  grain: { value: 0 },
+  scanlines: { value: 0 },
+  paper: '#f3ead2',
+  inks: kind === 'halftone' ? [] : ['#e03a2f', '#f2c40f', '#2a62c9', '#1a1a1a'],
+})
+
+function FinishControls() {
+  const { scene, edit } = useCtl()
+  const finish = scene.post.finish
+  return (
+    <>
+      <Choice
+        label="finish"
+        value={finish?.kind ?? 'none'}
+        options={['none', ...FINISHES] as const}
+        onChange={(v) =>
+          edit((d) => {
+            if (v === 'none') delete d.post.finish
+            else if (d.post.finish) {
+              d.post.finish.kind = v
+              if (v !== 'halftone' && !d.post.finish.inks.length) d.post.finish.inks = newFinish(v).inks
+            } else d.post.finish = newFinish(v)
+          })
+        }
+      />
+      {finish && (
+        <>
+          <Knob label="size" at="post.finish.size" />
+          <Knob label="density" at="post.finish.density" />
+          <Knob label="grain" at="post.finish.grain" />
+          <Knob label="scanlines" at="post.finish.scanlines" />
+          <label className="choice" title={finish.kind === 'halftone' ? 'halftone prints its own four inks' : ''}>
+            <span>paper, inks</span>
+            <span className="pair">
+              <input
+                type="color"
+                value={finish.paper}
+                onChange={(e) => edit((d) => (d.post.finish!.paper = e.target.value))}
+              />
+              {finish.inks.map((ink, i) => (
+                <input
+                  key={i}
+                  type="color"
+                  value={ink}
+                  title="double-click to drop"
+                  onChange={(e) => edit((d) => (d.post.finish!.inks[i] = e.target.value))}
+                  onDoubleClick={() => finish.inks.length > 1 && edit((d) => d.post.finish!.inks.splice(i, 1))}
+                />
+              ))}
+              {finish.inks.length < MAX_INKS && (
+                <button className="mini" onClick={() => edit((d) => d.post.finish!.inks.push('#808080'))}>
+                  + ink
+                </button>
+              )}
+            </span>
+          </label>
+        </>
+      )}
+    </>
   )
 }
 

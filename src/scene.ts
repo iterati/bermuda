@@ -24,7 +24,7 @@ export type Scene = {
   frame: { origin: [Knob, Knob]; zoom: Knob; turn: Knob }
   levels: Level[]
   contour: { rings: Knob; drift: Knob; radialWeight: Knob }
-  line: { kind: 'glow' | 'smooth' | 'hard' | 'band'; width: Knob; falloff: Knob; units: 'cell' | 'screen' }
+  line: { kind: (typeof LINES)[number]; width: Knob; falloff: Knob; units: 'cell' | 'screen' }
   palette: {
     stops: { at: number; lch: [Knob, Knob, Knob]; mix: 'straight' | 'short' | 'long' }[]
     hue: Knob
@@ -33,12 +33,30 @@ export type Scene = {
     time: Knob
   }
   composite: 'add' | 'first'
-  post: { aa: 1 | 2 | 3; gamma: Knob }
+  post: { aa: 1 | 2 | 3; gamma: Knob; finish?: Finish }
   modulators: Modulator[]
   macros: Macro[]
   presets: Preset[]
   midi?: Midi[] // after milestone 1's shapes: a look saved before MIDI learn has none
   loop?: { seconds: number }
+}
+// A print finish over the drawn picture, once per pixel after AA, as retro processes print it. The picture's
+// colour is the ink: dark prints nothing (paper), bright prints its colour, white prints black (key).
+//   dither    the picture in chunky pixels, size across, Bayer-dithered between paper and inks by brightness
+//   benday    flat inks in dots on a grid at 45 degrees, size apart, each dot as big as the picture is bright
+//   halftone  cyan, magenta, yellow and black dots on four grids at their screen angles, on paper
+//   poster    flat, as a screen print: paper where dim, else the ink nearest the picture's colour
+// density bends how much ink the brightness lays down; grain is the paper's, scanlines a CRT's.
+export const FINISHES = ['dither', 'benday', 'halftone', 'poster'] as const
+export const MAX_INKS = 4
+export type Finish = {
+  kind: (typeof FINISHES)[number]
+  size: Knob
+  density: Knob
+  grain: Knob
+  scanlines: Knob
+  paper: string // '#rrggbb'
+  inks: string[] // up to MAX_INKS, '#rrggbb'
 }
 export type Preset = { name: string; values: Record<Address, number> } // a keyframe inside the look's clamps
 export type Address = string // 'levels[hexA].affine.scale'
@@ -90,7 +108,8 @@ export const VARIATIONS = [
   'bubble',
   'fisheye',
 ] as const
-export const LINES = ['glow', 'smooth', 'hard', 'band'] as const
+// fill: the shape's inside, solid, its edge as soft as the width (a gradient when wide); its echo rings are bands
+export const LINES = ['glow', 'smooth', 'hard', 'band', 'fill'] as const
 export const WAVES = ['cos', 'tri', 'beat', 'ramp', 'steps'] as const
 export const MIXES = ['straight', 'short', 'long'] as const
 // the scene's fixed parts beside its levels, each a chip of the chain: no level may take one's name
@@ -128,7 +147,7 @@ export const HARD: Record<string, [number, number]> = {
   'contour.rings': [0, 24],
   'contour.drift': [-8, 8],
   'contour.radialWeight': [-3, 3],
-  'line.width': [0.0002, 0.2],
+  'line.width': [0.0002, 0.6],
   'line.falloff': [0.3, 3],
   'palette.stops[].lch[0]': [0, 1],
   'palette.stops[].lch[1]': [0, 0.37],
@@ -138,6 +157,10 @@ export const HARD: Record<string, [number, number]> = {
   'palette.radius': [-2, 2],
   'palette.time': [-2, 2],
   'post.gamma': [0.5, 3],
+  'post.finish.size': [1, 32],
+  'post.finish.density': [0.2, 3],
+  'post.finish.grain': [0, 1],
+  'post.finish.scanlines': [0, 1],
 }
 export const STAR_N: [number, number] = [3, 16]
 // The knob kinds that come round, by the period they repeat over: a turn, once round the palette index, once
@@ -380,13 +403,36 @@ function address(scene: Scene, v: unknown, path: string): Address {
   return a
 }
 
-// A MIDI channel (1 to 16) and control or note number (0 to 127), each pair once in its list.
+// A MIDI channel (1 to 16) and control or note number (0 to 127, a control 128 for the channel's pitch bend), each
+// pair once in its list.
 function midiControl(x: Json, at: string, field: 'control' | 'note', seen: Set<string>): [number, number] {
-  const out: [number, number] = [num(x.channel, `${at}.channel`, [1, 16]), num(x[field], `${at}.${field}`, [0, 127])]
+  const top = field === 'control' ? 128 : 127
+  const out: [number, number] = [num(x.channel, `${at}.channel`, [1, 16]), num(x[field], `${at}.${field}`, [0, top])]
   if (!out.every(Number.isInteger)) fail(at, 'channel and number must be whole numbers')
   if (seen.has(String(out))) fail(at, `channel ${out[0]} number ${out[1]} is mapped twice`)
   seen.add(String(out))
   return out
+}
+
+const HEX = /^#[0-9a-f]{6}$/i
+function hex(v: unknown, path: string): string {
+  if (typeof v !== 'string' || !HEX.test(v)) return fail(path, "must be a colour as '#rrggbb'")
+  return v.toLowerCase()
+}
+function finishOf(v: unknown): Finish {
+  const x = obj(v, 'post.finish', ['kind', 'size', 'density', 'grain', 'scanlines', 'paper', 'inks'])
+  const kind = oneOf(x.kind, 'post.finish.kind', FINISHES)
+  // dither, Ben-Day and poster print with inks of their own; halftone's are cyan, magenta, yellow and black
+  const inks = list(x.inks, 'post.finish.inks', kind === 'halftone' ? 0 : 1, MAX_INKS)
+  return {
+    kind,
+    size: knob(x.size, 'post.finish.size'),
+    density: knob(x.density, 'post.finish.density'),
+    grain: knob(x.grain, 'post.finish.grain'),
+    scanlines: knob(x.scanlines, 'post.finish.scanlines'),
+    paper: hex(x.paper, 'post.finish.paper'),
+    inks: inks.map((ink, i) => hex(ink, `post.finish.inks[${i}]`)),
+  }
 }
 
 // Parse the app's own MIDI (text or a parsed value), as strictly as a scene.
@@ -429,7 +475,7 @@ export function parseScene(input: unknown): Scene {
   const contour = obj(o.contour, 'contour', ['rings', 'drift', 'radialWeight'])
   const line = obj(o.line, 'line', ['kind', 'width', 'falloff', 'units'])
   const palette = obj(o.palette, 'palette', ['stops', 'hue', 'contrast', 'radius', 'time'])
-  const post = obj(o.post, 'post', ['aa', 'gamma'])
+  const post = obj(o.post, 'post', ['aa', 'gamma'], ['finish'])
   const scene: Scene = {
     name: str(o.name, 'name'),
     frame: {
@@ -466,7 +512,11 @@ export function parseScene(input: unknown): Scene {
       time: knob(palette.time, 'palette.time'),
     },
     composite: oneOf(o.composite, 'composite', ['add', 'first'] as const),
-    post: { aa: oneOf(post.aa, 'post.aa', [1, 2, 3] as const), gamma: knob(post.gamma, 'post.gamma') },
+    post: {
+      aa: oneOf(post.aa, 'post.aa', [1, 2, 3] as const),
+      gamma: knob(post.gamma, 'post.gamma'),
+      ...(post.finish === undefined ? {} : { finish: finishOf(post.finish) }),
+    },
     modulators: [],
     macros: [],
     presets: [],

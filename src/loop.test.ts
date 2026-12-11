@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { snapLoop } from './loop'
-import { LOOKS, mod } from './looks'
+import { ARCHIVE as LOOKS, mod } from './looks'
 import { advance, newLive, update } from './motion'
 import { knobsOf, type Scene } from './scene'
 

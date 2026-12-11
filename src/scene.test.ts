@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { LOOKS } from './looks'
+import { ARCHIVE as LOOKS } from './looks'
 import { capturePreset } from './motion'
 import { kindOf, knobsOf, parseFader, parseScene, resolve, type Fader, type Scene } from './scene'
 

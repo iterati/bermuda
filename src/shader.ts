@@ -57,6 +57,10 @@ uniform vec4 uToward;             // a morph's far end: its line kind, how far i
 uniform vec2 uTowardRings;        // the far end's rings, their spread
 uniform int uAA;
 uniform float uGamma;
+uniform vec4 uFinish;             // kind (0 none, 1 dither, 2 Ben-Day, 3 halftone, 4 poster), size px, density, grain
+uniform vec2 uFinish2;            // scanlines, ink count
+uniform vec3 uPaper;
+uniform vec3 uInks[4];            // a dither's sorted dark to light
 out vec4 outColor;
 
 mat2 rot(float a) { float c = cos(a), s = sin(a); return mat2(c, s, -s, c); }
@@ -140,12 +144,14 @@ float lineOf(float kind, float d, float w, float f) {
   return 1. - smoothstep(w, w * (1. + f), d);
 }
 
-// a contour's line as kind: the outline, faded by rings from 0 to 1 into echo rings pi/k apart drifting by phase;
+// a contour's line as kind (glow, smooth, hard, band or fill): the outline, faded by rings from 0 to 1 into echo rings pi/k apart drifting by phase;
 // scale takes the distance to the line's units
+// a fill (kind 4) is the shape's inside, its edge w soft, and its echo rings bands
 float contour(float d, float k, float rings, float phase, float kind, float scale, float w, float f) {
   float echo = clamp(rings, 0., 1.);
   float a = echo > 0. ? lineOf(kind, abs(sin(d * k + phase)) / k * scale, w, f) : 0.;
-  return echo < 1. ? mix(lineOf(kind, abs(d) * scale, w, f), a, echo) : a;
+  float o = kind > 3.5 ? pow(1. - smoothstep(-w, w, d * scale), f) : lineOf(kind, abs(d) * scale, w, f);
+  return echo < 1. ? mix(o, a, echo) : a;
 }
 
 vec3 render(vec2 fc) {
@@ -210,12 +216,65 @@ vec3 render(vec2 fc) {
   return mix(add, first, uComposite);
 }
 
+// The print finish (scene.ts' Finish), once per pixel after AA: the picture's colour is the ink, so dark prints
+// nothing and bright prints its colour.
+float bayer4(vec2 p) {
+  ivec2 q = ivec2(mod(p, 4.));
+  int b[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
+  return (float(b[q.x + q.y * 4]) + .5) / 16.;
+}
+// a grid of dots at an angle, size apart, each covering amount of its cell, edged a pixel soft
+float dots(vec2 fc, float angle, float size, float amount) {
+  vec2 d = fract(rot(angle) * fc / size) - .5;
+  float r = sqrt(clamp(amount, 0., 1.)) * .75, px = 1. / size;
+  return amount <= 0. ? 0. : 1. - smoothstep(r - px, r + px, length(d));
+}
+vec3 finish(vec3 c, vec2 fc) {
+  int kind = int(uFinish.x + .5), n = int(uFinish2.y + .5);
+  if (kind == 0) return c;
+  float size = uFinish.y, top = max(c.r, max(c.g, c.b));
+  float bright = pow(clamp(top, 0., 1.), 1. / uFinish.z);
+  vec3 hue = c / max(top, 1e-4);
+  vec3 out3 = c;
+  if (kind == 1) {
+    // paper, then the inks dark to light, by brightness, Bayer-dithered between neighbours
+    int i = clamp(int(floor(bright * float(n) + bayer4(floor(fc / size)))), 0, n);
+    out3 = uPaper;
+    for (int k = 0; k < 4; k++) if (k + 1 == i) out3 = uInks[k];
+  } else if (kind == 2) {
+    // the ink nearest the picture's chroma (grey prints black), in dots as big as it is bright
+    vec3 want = hue - min(hue.r, min(hue.g, hue.b)), ink = uInks[0];
+    for (int k = 1; k < 4; k++) if (k < n && distance(uInks[k], want) < distance(ink, want)) ink = uInks[k];
+    out3 = mix(uPaper, ink, dots(fc, PI / 4., size, bright));
+  } else if (kind == 3) {
+    // cyan, magenta and yellow for its colour, black for its grey, each on its own screen angle
+    vec3 cmy = (1. - hue) * bright;
+    float key = min(hue.r, min(hue.g, hue.b)) * bright;
+    out3 = uPaper;
+    out3 *= mix(vec3(1), vec3(0., .63, .89), dots(fc, PI / 12., size, cmy.x));
+    out3 *= mix(vec3(1), vec3(.9, .05, .5), dots(fc, 5. * PI / 12., size, cmy.y));
+    out3 *= mix(vec3(1), vec3(1., .92, .05), dots(fc, 0., size, cmy.z));
+    out3 *= mix(vec3(1), vec3(.13, .12, .13), dots(fc, PI / 4., size, key));
+  } else {
+    // flat, as a screen print: paper where it is dim, else the ink nearest its chroma (grey prints black)
+    vec3 want = hue - min(hue.r, min(hue.g, hue.b)), ink = uInks[0];
+    for (int k = 1; k < 4; k++) if (k < n && distance(uInks[k], want) < distance(ink, want)) ink = uInks[k];
+    out3 = bright < .35 ? uPaper : ink;
+  }
+  out3 += (hash(floor(fc)) - .5) * uFinish.w * .2;
+  out3 *= 1. - uFinish2.x * .4 * (.5 + .5 * cos(2. * PI * fc.y / 3.));
+  return clamp(out3, 0., 1.);
+}
+
 void main() {
+  // a dither draws chunky pixels: each block once, at its centre
+  vec2 fc = gl_FragCoord.xy;
+  if (int(uFinish.x + .5) == 1) fc = (floor(fc / uFinish.y) + .5) * uFinish.y;
   vec3 c = vec3(0);
   for (int y = 0; y < 3; y++) for (int x = 0; x < 3; x++)
-    if (x < uAA && y < uAA) c += render(gl_FragCoord.xy + (vec2(x, y) + .5) / float(uAA) - .5);
+    if (x < uAA && y < uAA) c += render(fc + (vec2(x, y) + .5) / float(uAA) - .5);
   c /= float(uAA * uAA);
-  outColor = vec4(pow(c, vec3(1. / uGamma)), 1.);
+  outColor = vec4(finish(pow(c, vec3(1. / uGamma)), gl_FragCoord.xy), 1.);
 }
 `
 }

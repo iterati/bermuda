@@ -3,9 +3,22 @@
 // change is instant, and so is MIDI, which plays the side being edited and the fader.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { LOOKS } from './looks'
-import { attach, drive, echoes, HAS_MIDI, keyOf, learn, learnTrigger, takes, waiting, type Learning } from './midi'
+import {
+  attach,
+  drive,
+  echoes,
+  HAS_MIDI,
+  keyOf,
+  learn,
+  learnTrigger,
+  moveTo,
+  takes,
+  waiting,
+  type Learning,
+} from './midi'
 import { morphSize } from './morph'
-import { applyPreset, capturePreset, newLive, setKnob, update } from './motion'
+import { jog, newDeck } from './deck'
+import { applyPreset, capturePreset, easeTo, newLive, setKnob, update } from './motion'
 import {
   allLevels,
   CHIPS,
@@ -29,7 +42,33 @@ import { Fader } from './ui/Fader'
 import { KnobDetail } from './ui/KnobDetail'
 import { Midi } from './ui/Midi'
 import { Macros, Modulators } from './ui/Motion'
+import {
+  BPM_HOME,
+  defaultAction,
+  defaultLights,
+  homeKnob,
+  nudge,
+  nudgeBpm,
+  NUDGES,
+  withDefaults,
+  type Action,
+} from './play'
 import { Picture, type Side } from './ui/Picture'
+import {
+  another,
+  BACK_STEPS,
+  FADE,
+  fadeAt,
+  GLIDE,
+  kindOfStep,
+  newWalk,
+  PACE_NAMES,
+  PACES,
+  reroll,
+  turn,
+  type Back,
+  type Fade,
+} from './walk'
 
 const STORE = 'bermuda.looks'
 const CONTROLS = 'bermuda.midi'
@@ -71,14 +110,25 @@ export function App() {
   const [error, setError] = useState([initial.error, initialControls.error].filter(Boolean).join('; ') || undefined)
   const [pair, setPair] = useState<Record<Side, Scene>>(() => ({
     a: structuredClone(LOOKS[0]),
-    b: structuredClone(LOOKS.find((l) => l.name.startsWith('Tapestry 7 '))!),
+    // B starts on the first Solid, a look of another family to fade into
+    b: structuredClone(LOOKS.find((l) => l.name.startsWith('Solid')) ?? LOOKS[1]),
   }))
   const [side, setSide] = useState<Side>('a')
   const [fader, setFader] = useState(0)
+  // the walk (walk.ts): its controls, its fade across, and when it last stepped and what its steps left from
+  const [walk, setWalk] = useState(newWalk)
+  const [fade, setFade] = useState<Fade | null>(null)
+  const walked = useRef<{ last: number; back: Back[] }>({ last: 0, back: [] })
+  // a hand on the fader takes it from the walk's fade
+  const moveFader = useCallback((x: number | ((x: number) => number)) => {
+    setFade(null)
+    setFader(x)
+  }, [])
   const [edge, setEdge] = useState<Edge>({ seconds: 2, stagger: 0.4, deepFirst: false })
   const scene = pair[side]
   const setScene = useCallback((fn: (s: Scene) => Scene) => setPair((p) => ({ ...p, [side]: fn(p[side]) })), [side])
   const [shown, setShown] = useState(scene)
+  const [fps, setFps] = useState(0)
   const [mode, setMode] = useState<'stage' | 'edit'>('stage')
   const [hidden, setHidden] = useState(false)
   const [picked, setPicked] = useState<string>(LOOKS[0].levels[0].id)
@@ -86,6 +136,8 @@ export function App() {
   const [bpm, setBpm] = useState(60)
   const [running, setRunning] = useState(true)
   const [lives] = useState(() => ({ a: newLive(), b: newLive() }))
+  // each side's deck: its speed, which the DJ2GO2's pitch fader and jog wheel play (deck.ts)
+  const [decks] = useState(() => ({ a: newDeck(), b: newDeck() }))
   // each side's preset in play, for [ and ]
   const [presets, setPresets] = useState<Record<Side, number>>({ a: -1, b: -1 })
   const [midi, setMidi] = useState<MIDIAccess | null>(null)
@@ -94,16 +146,23 @@ export function App() {
   const [controls, setControls] = useState(initialControls.value)
   const [positions, setPositions] = useState<ReadonlyMap<string, number>>(new Map())
 
+  // with SysEx where the browser allows it, which the DJ2GO2's hello needs to stop its demo chase, else without
   const connect = useCallback(
-    () => navigator.requestMIDIAccess().then(setMidi, (err: Error) => setError(`MIDI: ${err.message}`)),
+    (sysex = true) =>
+      navigator
+        .requestMIDIAccess({ sysex })
+        .catch((err: Error) => (sysex ? navigator.requestMIDIAccess() : Promise.reject(err)))
+        .then(setMidi, (err: Error) => setError(`MIDI: ${err.message}`)),
     [],
   )
   // once this browser has let the page use MIDI, connect on load without asking again
   useEffect(() => {
-    if (HAS_MIDI)
-      navigator.permissions.query({ name: 'midi' as PermissionName }).then((p) => {
-        if (p.state === 'granted') connect()
-      })
+    if (!HAS_MIDI) return
+    const query = (sysex: boolean) =>
+      navigator.permissions.query({ name: 'midi', sysex } as PermissionDescriptor).then((p) => p.state === 'granted')
+    query(true).then(async (sysex) => {
+      if (sysex || (await query(false))) connect(sysex)
+    })
   }, [connect])
   const learnMidi = useCallback(
     (target: Learning | null) => {
@@ -135,25 +194,28 @@ export function App() {
     },
     [scene, pair, side, setScene],
   )
+  // a look onto a side, the one being edited unless another is given
   const load = useCallback(
-    (look: Scene, presetIndex?: number) => {
+    (look: Scene, presetIndex?: number, to: Side = side) => {
       const next = presetIndex === undefined ? structuredClone(look) : applyPreset(look, look.presets[presetIndex])
-      const why = refusal({ ...pair, [side]: next })
+      const why = refusal({ ...pair, [to]: next })
       if (why) return setError(why)
       // a new look starts its modulators and glides afresh
-      Object.assign(lives[side], newLive())
-      setScene(() => next)
-      setPresets((p) => ({ ...p, [side]: presetIndex ?? -1 }))
+      Object.assign(lives[to], newLive())
+      setPair((p) => ({ ...p, [to]: next }))
+      setPresets((p) => ({ ...p, [to]: presetIndex ?? -1 }))
+      if (to !== side) return
       setPicked(next.levels[0].id)
       setFocus(null)
       setLearning(null)
     },
-    [lives, pair, side, setScene],
+    [lives, pair, side],
   )
   // A and B change places, and the fader and the edge's direction flip, so the picture stays as it is
   const swap = useCallback(() => {
     ;[lives.a, lives.b] = [lives.b, lives.a]
     setPair((p) => ({ a: p.b, b: p.a }))
+    setFade(null)
     setFader((x) => 1 - x)
     setEdge((e) => ({ ...e, deepFirst: !e.deepFirst }))
     setSide(other)
@@ -163,9 +225,20 @@ export function App() {
     const why = refusal({ ...pair, [to]: scene })
     if (why) return setError(why)
     const from = lives[side]
-    Object.assign(lives[to], { ...from, phases: new Map(from.phases), smooth: new Map(from.smooth) })
+    Object.assign(lives[to], { ...from, phases: new Map(from.phases), smooth: new Map(from.smooth), ease: new Map() })
     setPair((p) => ({ ...p, [to]: structuredClone(p[side]) }))
   }, [lives, pair, scene, side])
+  // full screen shows the picture alone, and leaving it (F again, or the browser's Esc) brings the controls back;
+  // the browser takes it from a key or a click only, never from MIDI
+  const fullscreen = useCallback(() => {
+    if (document.fullscreenElement) document.exitFullscreen()
+    else document.documentElement.requestFullscreen().catch((err: Error) => setError(`full screen: ${err.message}`))
+  }, [])
+  useEffect(() => {
+    const on = () => setHidden(!!document.fullscreenElement)
+    document.addEventListener('fullscreenchange', on)
+    return () => document.removeEventListener('fullscreenchange', on)
+  }, [])
   const toggleLoop = useCallback(() => edit((d) => (d.loop ? delete d.loop : (d.loop = { seconds: 30 }))), [edit])
   const save = useCallback(() => {
     try {
@@ -189,26 +262,188 @@ export function App() {
       ? null
       : learning
 
+  // The walk: a step on the look on show (walk.ts), blending there; a change of look rerolls one onto the other
+  // side and fades across to it, the knobs following. None while a fade runs.
+  const showing: Side = fader < 0.5 ? 'a' : 'b'
+  const stepWalk = () => {
+    walked.current.last = performance.now()
+    if (fade) return
+    const r = Math.random
+    const kept: Back = { pair, presets, fader: showing === 'a' ? 0 : 1, side }
+    const keep = () => (walked.current.back = [...walked.current.back, kept].slice(-BACK_STEPS))
+    const kind = kindOfStep(r, walk.stay)
+    const look = kind === 'change' ? another(looks, pair[showing].name, r) : undefined
+    if (look) {
+      const to = other(showing)
+      const { scene: next, preset } = reroll(look, r)
+      if (refusal({ ...pair, [to]: next })) return
+      keep()
+      Object.assign(lives[to], newLive())
+      setPair((p) => ({ ...p, [to]: next }))
+      setPresets((p) => ({ ...p, [to]: preset }))
+      if (side === showing) setSide(to)
+      setFade({ from: fader, to: to === 'a' ? 0 : 1, start: performance.now(), seconds: PACES[walk.pace] * FADE })
+      return
+    }
+    const home = looks.find((l) => l.name === pair[showing].name)
+    const { scene: next, preset } =
+      kind !== 'turn' && home ? reroll(home, r) : { scene: turn(pair[showing], r), preset: presets[showing] }
+    if (refusal({ ...pair, [showing]: next })) return
+    keep()
+    easeTo(lives[showing], pair[showing], next, PACES[walk.pace] * GLIDE)
+    setPair((p) => ({ ...p, [showing]: next }))
+    setPresets((p) => ({ ...p, [showing]: preset }))
+  }
+  // back: both sides as the last step found them, blending back (a look it changed comes back afresh), and the
+  // fader faded back to the end that was on show
+  const walkBack = () => {
+    const kept = walked.current.back.at(-1)
+    if (!kept) return
+    walked.current.back = walked.current.back.slice(0, -1)
+    walked.current.last = performance.now()
+    for (const s of ['a', 'b'] as const)
+      if (kept.pair[s] !== pair[s]) {
+        if (kept.pair[s].name === pair[s].name) easeTo(lives[s], pair[s], kept.pair[s], PACES[walk.pace] * GLIDE)
+        else Object.assign(lives[s], newLive())
+      }
+    setPair(kept.pair)
+    setPresets(kept.presets)
+    setSide(kept.side)
+    const at = fade ? fadeAt(fade, performance.now()) : fader
+    if (at < 0.5 !== kept.fader < 0.5)
+      setFade({ from: at, to: kept.fader, start: performance.now(), seconds: PACES[walk.pace] * FADE })
+  }
+  // on, it steps at once
+  const toggleWalk = () => {
+    walked.current.last = 0
+    setWalk((w) => ({ ...w, on: !w.on }))
+  }
+
+  // what a known controller's control does by default (play.ts), on a side or else the one the knobs work on
+  const act = (a: Action) => {
+    const to = ('side' in a && a.side) || side
+    const home = (s: Scene) => looks.find((l) => l.name === s.name)
+    const on = (fn: (s: Scene) => Scene) => setPair((p) => ({ ...p, [to]: fn(p[to]) }))
+    if ('nudge' in a) {
+      const n = NUDGES[a.nudge]
+      if (n.address) on((s) => nudge(s, n, a.clicks))
+      else setBpm((b) => nudgeBpm(b, a.clicks))
+    } else if ('home' in a) {
+      const n = NUDGES[a.home]
+      if (n.address) on((s) => homeKnob(s, home(s), n))
+      else setBpm(BPM_HOME)
+    } else if ('look' in a) {
+      const i = looks.findIndex((l) => l.name === pair[to].name)
+      const n = looks.length
+      let next = typeof a.look === 'number' ? a.look : a.look === 'next' ? i + 1 : a.look === 'previous' ? i - 1 : i
+      // a random look is never the one on show
+      if (a.look === 'random') while (n > 1 && next === i) next = Math.floor(Math.random() * n)
+      const look = looks[(next + n) % n]
+      if (look && (typeof a.look !== 'number' || a.look < n)) load(look, undefined, to)
+    } else if ('preset' in a) {
+      const n = pair[to].presets.length
+      const next = a.preset === 'next' ? (presets[to] + 1) % n : a.preset
+      if (!n || next >= n) return
+      on((s) => applyPreset(s, s.presets[next]))
+      setPresets((p) => ({ ...p, [to]: next }))
+    } else if ('restore' in a) {
+      const look = home(pair[to])
+      if (look) load(look, undefined, to)
+    } else if ('jog' in a) jog(decks[to], a.jog)
+    else if ('pitch' in a) decks[to].pitch = a.pitch
+    else if ('touch' in a) decks[to].held = a.touch
+    else if ('fader' in a) moveFader(a.fader)
+    else if ('cut' in a) moveFader((f) => (f < 0.5 ? 1 : 0))
+    else if ('pause' in a) setRunning((r) => !r)
+    else if ('walk' in a) (a.walk === 'toggle' ? toggleWalk : a.walk === 'step' ? stepWalk : walkBack)()
+    else setSide(a.knobs)
+  }
+  const lit = { pair, side, fader, bpm, running, walking: walk.on, looks, presets, decks }
+
   // the MIDI handlers read the app as it is now
-  const now = useRef({ scene, setScene, fader, looks, mode, controls, load, learning: learningNow })
-  useEffect(() => {
-    now.current = { scene, setScene, fader, looks, mode, controls, load, learning: learningNow }
+  const now = useRef({
+    scene,
+    setScene,
+    fader,
+    looks,
+    mode,
+    controls,
+    load,
+    learning: learningNow,
+    act,
+    lit,
+    running,
+    walk,
+    stepWalk,
+    walkBack,
+    toggleWalk,
   })
+  useEffect(() => {
+    now.current = {
+      scene,
+      setScene,
+      fader,
+      looks,
+      mode,
+      controls,
+      load,
+      learning: learningNow,
+      act,
+      lit,
+      running,
+      walk,
+      stepWalk,
+      walkBack,
+      toggleWalk,
+    }
+  })
+  // the walk steps at its pace while the picture runs
+  useEffect(() => {
+    if (!walk.on) return
+    const t = setInterval(() => {
+      const { running, walk, stepWalk } = now.current
+      if (running && performance.now() - walked.current.last >= PACES[walk.pace] * 1000) stepWalk()
+    }, 100)
+    return () => clearInterval(t)
+  }, [walk.on])
+  // a fade across lands: the fader is where it took it
+  useEffect(() => {
+    if (!fade) return
+    const t = setTimeout(
+      () => {
+        setFader(fade.to)
+        setFade(null)
+      },
+      Math.max(0, fade.start + fade.seconds * 1000 - performance.now()),
+    )
+    return () => clearTimeout(t)
+  }, [fade])
   useEffect(() => {
     if (!midi) return
     const at = new Map<string, number>() // each control's last position, for pickup
     return attach(
       midi,
       () => {
-        const { scene, fader, looks, mode, controls } = now.current
-        return echoes(scene, controls, fader, (t) =>
+        const { scene, fader, looks, mode, controls, lit } = now.current
+        const learned = echoes(scene, controls, fader, (t) =>
           'slot' in t ? looks[t.slot]?.name === scene.name : t.mode === mode,
         )
+        return withDefaults(learned, defaultLights(lit))
       },
       {
         inputs: setInputs,
         message: (m) => {
-          const { scene, setScene, fader, looks, controls, load, learning } = now.current
+          const { scene, setScene, fader, looks, controls, load, learning, act } = now.current
+          // a known controller's control does its default, unless something learned it or something is learning
+          const claimed =
+            m.kind === 'note'
+              ? controls.buttons.some((x) => x.channel === m.channel && x.note === m.number)
+              : (controls.fader?.channel === m.channel && controls.fader.control === m.number) ||
+                !!scene.midi?.some((x) => x.channel === m.channel && x.control === m.number)
+          const action = !learning && !claimed ? defaultAction(m) : undefined
+          if (action) return act(action)
+          // a release does nothing else
+          if (m.kind === 'note' && m.value === 0) return
           // a target learning takes the first control of its kind: knobs, macros and the fader a CC, triggers a note
           if (m.kind === 'note') {
             if (learning && ('slot' in learning || 'mode' in learning)) {
@@ -223,7 +458,8 @@ export function App() {
           }
           const key = keyOf('cc', m.channel, m.number)
           const last = at.get(key)
-          at.set(key, m.value)
+          // an endless knob has no position of its own
+          if (m.delta === undefined) at.set(key, m.value)
           const ab = controls.fader && keyOf('cc', controls.fader.channel, controls.fader.control) === key
           // only a fader's position is shown, while it waits to pick up
           if (
@@ -234,8 +470,12 @@ export function App() {
           if (learning && 'fader' in learning) {
             now.current.learning = null
             setLearning(null)
-            // a fader learns with pickup, as it cannot move to where the A/B fader is
-            return saveControls({ ...controls, fader: { channel: m.channel, control: m.number, pickup: true } })
+            // a fader learns with pickup, as it cannot move to where the A/B fader is; an endless knob needs none
+            const { channel, number: control } = m
+            return saveControls({
+              ...controls,
+              fader: m.delta === undefined ? { channel, control, pickup: true } : { channel, control },
+            })
           }
           if (learning && ('knob' in learning || 'macro' in learning)) {
             now.current.learning = null
@@ -249,12 +489,13 @@ export function App() {
               ),
             )
           } else if (ab) {
-            if (!controls.fader!.pickup || takes(fader, last, m.value)) setFader(m.value)
+            if (m.delta !== undefined || !controls.fader!.pickup || takes(fader, last, m.value))
+              moveFader(moveTo(fader, m))
           } else setScene((s) => drive(s, m, last))
         },
       },
     )
-  }, [midi, saveControls])
+  }, [midi, saveControls, moveFader])
 
   const ctl: Ctl = {
     scene,
@@ -312,13 +553,36 @@ export function App() {
         setLearning(null)
       } else if (e.key === 'a' || e.key === 'b') setSide(e.key)
       else if (e.key === ',' || e.key === '.')
-        setFader((x) => Math.min(1, Math.max(0, x + (e.key === '.' ? 0.05 : -0.05))))
+        moveFader((x) => Math.min(1, Math.max(0, x + (e.key === '.' ? 0.05 : -0.05))))
       else if (e.key === 'x') swap()
+      else if (e.key === 'f' || e.key === 'F') fullscreen()
       else if (e.key === 'l') toggleLoop()
+      else if (e.key === 'w') now.current.toggleWalk()
+      else if (e.key === 'n') now.current.stepWalk()
+      else if (e.key === 'z') now.current.walkBack()
+      else if (e.key === 't') setWalk((w) => ({ ...w, stay: !w.stay }))
+      else if (e.key === '<' || e.key === '>')
+        setWalk((w) => ({ ...w, pace: Math.min(PACES.length - 1, Math.max(0, w.pace + (e.key === '>' ? 1 : -1))) }))
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [looks, load, save, scene, presets, side, chips, pickedChip, focused, setScene, swap, toggleLoop, learnMidi])
+  }, [
+    looks,
+    load,
+    save,
+    scene,
+    presets,
+    side,
+    chips,
+    pickedChip,
+    focused,
+    setScene,
+    swap,
+    toggleLoop,
+    learnMidi,
+    fullscreen,
+    moveFader,
+  ])
 
   const bank = (
     <Bank
@@ -342,7 +606,7 @@ export function App() {
       fader={fader}
       edge={edge}
       onSide={setSide}
-      onFader={setFader}
+      onFader={moveFader}
       onEdge={setEdge}
       onSwap={swap}
       onCopy={copy}
@@ -352,7 +616,7 @@ export function App() {
         Object.assign(lives.a, newLive())
         Object.assign(lives.b, newLive())
         setPair({ a: f.a, b: f.b })
-        setFader(f.at)
+        moveFader(f.at)
         setEdge(f.edge)
       }}
       onError={setError}
@@ -368,7 +632,7 @@ export function App() {
     <Midi
       connected={!!midi}
       inputs={inputs}
-      onConnect={connect}
+      onConnect={() => connect()}
       looks={looks}
       controls={controls}
       fader={fader}
@@ -383,14 +647,21 @@ export function App() {
           pair={pair}
           side={side}
           fader={fader}
+          fade={fade}
           edge={edge}
           bpm={bpm}
           running={running}
           lives={lives}
+          decks={decks}
           onLive={setShown}
+          onFps={setFps}
+          onDoubleClick={fullscreen}
         />
         <header className="bar panel">
           <span className="brand">bermuda</span>
+          <span className="dim fps" title="frames drawn a second">
+            {fps ? (fps < 10 ? fps.toFixed(1) : Math.round(fps)) : '–'} fps
+          </span>
           <input
             className="look-title"
             value={scene.name}
@@ -404,9 +675,41 @@ export function App() {
               Edit
             </button>
           </span>
+          <button className="mini" onClick={fullscreen} title="full screen, the picture alone (F, or double-click it)">
+            ⛶
+          </button>
           <button className="mini" onClick={() => setRunning((r) => !r)} title="space">
             {running ? '❚❚' : '▶'}
           </button>
+          <span
+            className="seg"
+            title="the walk: every so often it turns a knob or two, rerolls the look's preset and macros, or now and then changes the look, blending there (W; N a step now, Z back)"
+          >
+            <button className={walk.on ? 'on' : ''} onClick={() => now.current.toggleWalk()}>
+              walk
+            </button>
+            <button className="mini" onClick={() => now.current.stepWalk()} title="a step now (N)">
+              ⤳
+            </button>
+            <button className="mini" onClick={() => now.current.walkBack()} title="back: undo the last step (Z)">
+              ↶
+            </button>
+          </span>
+          <select
+            value={walk.pace}
+            title="the walk's pace (< >)"
+            onChange={(e) => setWalk((w) => ({ ...w, pace: Number(e.target.value) }))}
+          >
+            {PACE_NAMES.map((name, i) => (
+              <option key={name} value={i}>
+                {name} ({PACES[i]}s)
+              </option>
+            ))}
+          </select>
+          <label className="check" title="stay: the walk keeps this look, moving only its knobs (T)">
+            <input type="checkbox" checked={walk.stay} onChange={() => setWalk((w) => ({ ...w, stay: !w.stay }))} />
+            stay
+          </label>
           <label className="num">
             <span>bpm</span>
             <input
@@ -441,8 +744,9 @@ export function App() {
             </label>
           )}
           <span className="dim keys">
-            Tab hides · E edit · Space pause · 1-0 looks · [ ] presets · ← → chips · ↑ ↓ knob · M MIDI learn · S save ·
-            P preset · A B side · , . fader · X swap · L loop
+            Tab hides · F full screen · E edit · Space pause · 1-0 looks · [ ] presets · ← → chips · ↑ ↓ knob · M MIDI
+            learn · S save · P preset · A B side · , . fader · X swap · L loop · W walk · N step · Z back · T stay ·
+            &lt; &gt; pace
           </span>
         </header>
         {error && (

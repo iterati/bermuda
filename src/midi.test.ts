@@ -1,16 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { prune, removeLevel } from './edit'
-import { LOOKS } from './looks'
+import { ARCHIVE as LOOKS } from './looks'
 import {
   attach,
   drive,
   ECHO_MS,
   echoes,
   HOLD_MS,
+  IDENTITY_REQUEST,
+  JOG_STEP,
+  KNOB_STEP,
   keyOf,
+  label,
   learn,
   learnTrigger,
+  moveTo,
   positionOf,
+  ring,
   takes,
   waiting,
   type Learning,
@@ -23,9 +29,9 @@ const squareToHex = () => structuredClone(LOOKS.find((l) => l.name === 'Remix - 
 
 // A fake MIDI access with one controller and a through port: send() delivers a message the way a plugged-in
 // controller would, sent holds what the app sent the controller and through what it sent the through port.
-function fakeController() {
+function fakeController(name = 'Fake knobs') {
   type Port = { name: string; state: string; onmidimessage: ((e: { data: Uint8Array; target: Port }) => void) | null }
-  const input: Port = { name: 'Fake knobs', state: 'connected', onmidimessage: null }
+  const input: Port = { name, state: 'connected', onmidimessage: null }
   const loop: Port = { name: 'Midi Through', state: 'connected', onmidimessage: null }
   const sent: number[][] = []
   const through: number[][] = []
@@ -36,7 +42,7 @@ function fakeController() {
       ['through', loop],
     ]),
     outputs: new Map([
-      ['fake', output('Fake knobs', sent)],
+      ['fake', output(name, sent)],
       ['through', output('Midi Through', through)],
     ]),
     onstatechange: null,
@@ -52,8 +58,8 @@ function fakeController() {
 // The app's MIDI loop in small: a target learning takes the first control of its kind, a control drives what it
 // maps to (the A/B fader's control first), a button loads its slot or picks its mode, and the controller is sent
 // the look.
-function play(scene: Scene) {
-  const { access, send, sent, through } = fakeController()
+function play(scene: Scene, name?: string) {
+  const { access, send, sent, through } = fakeController(name)
   const state = {
     scene,
     learning: null as Learning | null,
@@ -86,12 +92,14 @@ function play(scene: Scene) {
         }
         const key = keyOf('cc', m.channel, m.number)
         const last = at.get(key)
-        at.set(key, m.value)
+        if (m.delta === undefined) at.set(key, m.value)
         const ab = state.controls.fader
         const onAb = ab && keyOf('cc', ab.channel, ab.control) === key
         if (t && 'fader' in t) {
           state.learning = null
-          state.controls = { ...state.controls, fader: { channel: m.channel, control: m.number, pickup: true } }
+          const { channel, number: control } = m
+          const fader = m.delta === undefined ? { channel, control, pickup: true as const } : { channel, control }
+          state.controls = { ...state.controls, fader }
         } else if (t && ('knob' in t || 'macro' in t)) {
           state.learning = null
           if (onAb) state.controls = { buttons: state.controls.buttons }
@@ -100,7 +108,8 @@ function play(scene: Scene) {
             m,
           )
         } else if (onAb) {
-          if (!ab.pickup || takes(state.fader, last, m.value)) state.fader = m.value
+          if (m.delta !== undefined || !ab.pickup || takes(state.fader, last, m.value))
+            state.fader = moveTo(state.fader, m)
         } else state.scene = drive(state.scene, m, last)
       },
     },
@@ -394,6 +403,157 @@ describe('the controller shows the look', () => {
       [0x9a, 16, 1],
     ])
     expect(state.mode).toBe('edit')
+    stop()
+  })
+})
+
+describe('the X-Touch Mini in MC mode', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+  const XT = 'X-TOUCH MINI'
+
+  it('is switched into MC mode as it connects, on every channel, before it has said anything', () => {
+    const { sent, stop } = play(squareToHex(), XT)
+    vi.advanceTimersByTime(ECHO_MS)
+    expect(sent.slice(0, 16)).toEqual(Array.from({ length: 16 }, (_, c) => [0xb0 | c, 127, 1]))
+    stop()
+  })
+
+  it('learns a knob, which steps its target by its clicks, clockwise 1-63 and anticlockwise 65-127', () => {
+    const { state, send, stop } = play(squareToHex(), XT)
+    state.learning = { macro: 'lattice' }
+    const before = state.scene.macros.find((m) => m.id === 'lattice')!.value
+    send(0xb0, 0x10, 3)
+    expect(state.scene.midi).toEqual([{ channel: 1, control: 0x10, macro: 'lattice' }])
+    const value = () => state.scene.macros.find((m) => m.id === 'lattice')!.value
+    expect(value()).toBeCloseTo(Math.min(1, before + 3 * KNOB_STEP))
+    send(0xb0, 0x10, 64 + 2)
+    expect(value()).toBeCloseTo(Math.min(1, before + 3 * KNOB_STEP) - 2 * KNOB_STEP)
+    for (let i = 0; i < 200; i++) send(0xb0, 0x10, 65)
+    expect(value()).toBe(0)
+    stop()
+  })
+
+  it("shows each knob's place on its ring as it turns, and lights its buttons at 127", () => {
+    const { state, send, sent, stop } = play(squareToHex(), XT)
+    state.scene.midi = [{ channel: 1, control: 0x11, knob: 'frame.zoom' }]
+    state.controls = { buttons: [{ channel: 1, note: 0x59, mode: 'stage' }] }
+    vi.advanceTimersByTime(ECHO_MS)
+    sent.length = 0
+    send(0xb0, 0x11, 5)
+    vi.advanceTimersByTime(ECHO_MS)
+    const at = positionOf(state.scene, state.scene.midi![0])
+    expect(sent).toEqual([[0xb0, 0x31, ring(at)]])
+    state.mode = 'edit'
+    vi.advanceTimersByTime(ECHO_MS)
+    expect(sent.at(-1)).toEqual([0x90, 0x59, 0])
+    state.mode = 'stage'
+    vi.advanceTimersByTime(ECHO_MS)
+    expect(sent.at(-1)).toEqual([0x90, 0x59, 127])
+    expect(ring(0)).toBe(0x21)
+    expect(ring(1)).toBe(0x2b)
+    stop()
+  })
+
+  it('learns its fader, a pitch bend on channel 9, as a fader with pickup that is never sent back', () => {
+    const { state, send, sent, stop } = play(squareToHex(), XT)
+    state.learning = { knob: 'frame.zoom' }
+    send(0xe8, 0, 64)
+    const map = state.scene.midi![0]
+    expect(map).toEqual({ channel: 9, control: 128, pickup: true, knob: 'frame.zoom' })
+    expect(label(map)).toBe('ch9 bend')
+    expect(parseScene(JSON.parse(JSON.stringify(state.scene))).midi).toEqual([map])
+    vi.advanceTimersByTime(ECHO_MS * 10)
+    expect(sent.filter(([status]) => status === 0xe8)).toEqual([])
+    expect(sent.some(([, n]) => n === 128)).toBe(false)
+    stop()
+  })
+
+  it('drives the A/B fader from a knob with no pickup, and shows it on the ring', () => {
+    const { state, send, sent, stop } = play(squareToHex(), XT)
+    state.learning = { fader: true }
+    send(0xb0, 0x17, 4)
+    expect(state.controls.fader).toEqual({ channel: 1, control: 0x17 })
+    send(0xb0, 0x17, 6)
+    expect(state.fader).toBeCloseTo(6 * KNOB_STEP)
+    vi.advanceTimersByTime(ECHO_MS)
+    expect(sent.at(-1)).toEqual([0xb0, 0x37, ring(state.fader)])
+    stop()
+  })
+})
+
+describe('the DJ2GO2', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+  const DJ = 'Numark MixTrack Go'
+
+  it('is asked who it is as it connects, which stops its demo chase', () => {
+    const { sent, stop } = play(squareToHex(), DJ)
+    vi.advanceTimersByTime(ECHO_MS)
+    expect(sent[0]).toEqual(IDENTITY_REQUEST)
+    stop()
+  })
+
+  it('reads a pitch fader as one 14-bit fader on CC 9, learned with pickup, its low half never a control', () => {
+    const { state, send, stop } = play(squareToHex(), DJ)
+    state.learning = { macro: 'lattice' }
+    send(0xb1, 0x29, 0) // the low half first
+    expect(state.scene.midi).toEqual([{ channel: 2, control: 9, pickup: true, macro: 'lattice' }])
+    const value = () => state.scene.macros.find((m) => m.id === 'lattice')!.value
+    // picked up from where the fader stands, then followed to its low bits
+    send(0xb1, 0x09, 127)
+    send(0xb1, 0x29, 127)
+    expect(value()).toBe(1)
+    send(0xb1, 0x09, 0)
+    send(0xb1, 0x29, 64)
+    expect(value()).toBeCloseTo(64 / 16383)
+    stop()
+  })
+
+  it('reads a jog wheel as steps, 1-63 on and 65-127 back', () => {
+    const { state, send, stop } = play(squareToHex(), DJ)
+    state.learning = { macro: 'lattice' }
+    const value = () => state.scene.macros.find((m) => m.id === 'lattice')!.value
+    const before = value()
+    send(0xb0, 0x06, 4)
+    expect(state.scene.midi![0]).toEqual({ channel: 1, control: 6, macro: 'lattice' })
+    expect(value()).toBeCloseTo(before + 4 * JOG_STEP)
+    send(0xb0, 0x06, 127)
+    expect(value()).toBeCloseTo(before + 3 * JOG_STEP)
+    stop()
+  })
+
+  it('learns the crossfader onto the A/B fader with pickup', () => {
+    const { state, send, stop } = play(squareToHex(), DJ)
+    state.learning = { fader: true }
+    send(0xbf, 0x08, 0)
+    expect(state.controls.fader).toEqual({ channel: 16, control: 8, pickup: true })
+    send(0xbf, 0x08, 127)
+    expect(state.fader).toBe(1)
+    stop()
+  })
+
+  it('lights its LEDs at 127, is sent no CC, and is sent every LED again each second', () => {
+    const { state, send, sent, stop } = play(squareToHex(), DJ)
+    state.scene.midi = [{ channel: 16, control: 0x10, macro: 'lattice' }]
+    state.learning = { mode: 'stage' }
+    send(0x90, 0x00, 127)
+    expect(state.controls.buttons).toEqual([{ channel: 1, note: 0, mode: 'stage' }])
+    vi.advanceTimersByTime(ECHO_MS)
+    expect(sent.filter(([status]) => status !== 0xf0)).toEqual([[0x90, 0, 127]])
+    sent.length = 0
+    vi.advanceTimersByTime(500)
+    expect(sent).toEqual([])
+    vi.advanceTimersByTime(600)
+    expect(sent).toEqual([[0x90, 0, 127]])
     stop()
   })
 })

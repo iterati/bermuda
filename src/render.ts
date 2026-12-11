@@ -1,10 +1,26 @@
 // The renderer: compiles the one shader once, then each frame packs a live scene into its uniforms
 // and level rows and draws one full-screen triangle into whatever framebuffer is bound.
-import { allLevels, LINES, MAX_LEVELS, MIXES, VARIATIONS, variationWeight, type Level, type Scene } from './scene'
+import {
+  allLevels,
+  FINISHES,
+  LINES,
+  MAX_INKS,
+  MAX_LEVELS,
+  MIXES,
+  VARIATIONS,
+  variationWeight,
+  type Level,
+  type Scene,
+} from './scene'
 import { generateShader, ROW_TEXELS } from './shader'
 import type { Live } from './motion'
 
 const RAD = Math.PI / 180
+
+// '#rrggbb' as 0 to 1 channels
+export const rgbOf = (hex: string): [number, number, number] =>
+  [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number]
+const luma = ([r, g, b]: number[]) => 0.2126 * r + 0.7152 * g + 0.0722 * b
 
 // A level's hash seed from its id, so its cells keep their picks wherever the level sits in the chain.
 function seedOf(id: string): number {
@@ -114,6 +130,10 @@ export function createRenderer(canvas: HTMLCanvasElement): Renderer {
     composite: u('uComposite'),
     aa: u('uAA'),
     gamma: u('uGamma'),
+    finish: u('uFinish'),
+    finish2: u('uFinish2'),
+    paper: u('uPaper'),
+    inks: u('uInks'),
     toward: u('uToward'),
     towardRings: u('uTowardRings'),
     towardMix: u('uTowardMix'),
@@ -187,6 +207,21 @@ export function createRenderer(canvas: HTMLCanvasElement): Renderer {
     gl.uniform2f(loc.towardRings, ...far.rings)
     gl.uniform1i(loc.aa, post.aa)
     gl.uniform1f(loc.gamma, post.gamma.value)
+    const f = post.finish
+    gl.uniform4f(
+      loc.finish,
+      f ? FINISHES.indexOf(f.kind) + 1 : 0,
+      f ? Math.max(1, f.size.value) : 1,
+      f ? f.density.value : 1,
+      f ? f.grain.value : 0,
+    )
+    gl.uniform2f(loc.finish2, f ? f.scanlines.value : 0, f ? f.inks.length : 0)
+    gl.uniform3f(loc.paper, ...rgbOf(f?.paper ?? '#000000'))
+    // a dither steps from paper through its inks dark to light
+    const inks = (f?.inks ?? []).map(rgbOf)
+    if (f?.kind === 'dither') inks.sort((x, y) => luma(x) - luma(y))
+    const padded = Array.from({ length: MAX_INKS }, (_, i) => inks[i] ?? [0, 0, 0])
+    gl.uniform3fv(loc.inks, padded.flat())
     gl.drawArrays(gl.TRIANGLES, 0, 3)
   }
   return { gl, draw }

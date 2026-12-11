@@ -21,9 +21,27 @@ export type Live = {
   smooth: Map<string, number> // glided knob bases by address, glided modulator outputs by target
   drift: number // the contour's ring phase, in radians
   colour: number // the palette's running index
+  ease: Map<string, Ease> // knobs blending to a new value over a set time, as the walk moves them, by address
 }
+// A knob's blend: from where it was drawn, to its value, over seconds with left to go (smoothstep).
+export type Ease = { from: number; seconds: number; left: number }
 
-export const newLive = (): Live => ({ phases: new Map(), smooth: new Map(), drift: 0, colour: 0 })
+export const newLive = (): Live => ({ phases: new Map(), smooth: new Map(), drift: 0, colour: 0, ease: new Map() })
+
+// Each knob the step from before to after moves blends there over seconds on the live clock, from where it was
+// drawn, the short way round on a knob that comes round (PERIOD); a hand move later blends on to the hand's value.
+export function easeTo(live: Live, before: Scene, after: Scene, seconds: number) {
+  if (seconds <= 0) return
+  for (const { address, knob } of knobsOf(after)) {
+    const was = resolve(before, address)
+    if (!was || was.value === knob.value) continue
+    let from = live.smooth.get(address) ?? was.value
+    const period = PERIOD[kindOf(address)]
+    if (period) from = knob.value + ((((from - knob.value) % period) + 1.5 * period) % period) - period / 2
+    live.ease.set(address, { from, seconds, left: seconds })
+  }
+}
+const smoothstep = (x: number) => x * x * (3 - 2 * x)
 
 // A wave's value at phase p (cycles), 0 to 1; cos and tri start at 1 as the Tapestries' sinT and sawT did.
 export function wave(m: Modulator, p: number): number {
@@ -49,7 +67,7 @@ export function wave(m: Modulator, p: number): number {
 const follow = (from: number | undefined, to: number, glide: number, dt: number) =>
   from === undefined || glide <= 0 ? to : to + (from - to) * Math.exp(-dt / glide)
 
-// The scene to draw after dt seconds at the given tempo: each knob is its glided base, plus its link
+// The scene to draw after dt seconds at the given tempo (dt below 0 runs the clock backwards, a deck reversed): each knob is its glided base, plus its link
 // group's spread, plus its modulators, kept to its play range (widened to the base when a hand put it outside);
 // a knob that comes round (PERIOD) with no play range wraps round its hard range instead.
 export function advance(scene: Scene, live: Live, dt: number, bpm: number): Scene {
@@ -61,6 +79,7 @@ export function advance(scene: Scene, live: Live, dt: number, bpm: number): Scen
         list.find((l) => l.id === level.link)!,
       )
   const beats = (dt * bpm) / 60
+  const glide = Math.abs(dt)
   const mods = new Map<Address, { m: Modulator; t: Modulator['targets'][number]; key: string }[]>()
   for (const m of scene.modulators) {
     live.phases.set(m.id, ((live.phases.get(m.id) ?? 0) + beats / m.period) % 1)
@@ -82,7 +101,13 @@ export function advance(scene: Scene, live: Live, dt: number, bpm: number): Scen
     const own = resolve(scene, src)!
     let base = bases.get(src)
     if (base === undefined) {
-      base = follow(live.smooth.get(src), own.value, own.glide ?? 0, dt)
+      const e = live.ease.get(src)
+      if (e) e.left -= glide
+      if (e && e.left > 0) base = own.value + (e.from - own.value) * smoothstep(e.left / e.seconds)
+      else {
+        live.ease.delete(src)
+        base = follow(live.smooth.get(src), own.value, own.glide ?? 0, glide)
+      }
       live.smooth.set(src, base)
       bases.set(src, base)
     }
@@ -91,7 +116,7 @@ export function advance(scene: Scene, live: Live, dt: number, bpm: number): Scen
     for (const { m, t, key } of moves) {
       const k = `${key}|${member}`
       const raw = wave(m, live.phases.get(m.id)! + m.phase + ((t.phaseSpread ?? 0) * member) / size)
-      const w = follow(live.smooth.get(k), raw, m.glide, dt)
+      const w = follow(live.smooth.get(k), raw, m.glide, glide)
       live.smooth.set(k, w)
       v += t.depth * (2 * w - 1)
     }

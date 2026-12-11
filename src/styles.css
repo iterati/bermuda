@@ -59,6 +59,10 @@ button {
 .app.hidden > :not(.picture) {
   display: none;
 }
+/* the picture alone shows no pointer */
+.app.hidden {
+  cursor: none;
+}
 
 /* the top bar */
 .bar {
@@ -783,4 +787,11 @@ kbd {
 }
 .midi-buttons select {
   width: 100%;
+}
+
+.midi-help {
+  font-size: 11px;
+  line-height: 1.5;
+  opacity: 0.85;
+  margin: 4px 0 6px;
 }

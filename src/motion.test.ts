@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { moveLevel, removeLevel } from './edit'
-import { level, LOOKS, mod, scene, star } from './looks'
+import { ARCHIVE as LOOKS, level, mod, scene, star } from './looks'
 import { advance, applyPreset, capturePreset, newLive, setMacro, update, wave } from './motion'
 import { knobsOf } from './scene'
 

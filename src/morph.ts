@@ -267,7 +267,12 @@ export function morph(
     },
     composite: a.composite,
     // the sample count is whole: it swaps at the middle, where it shows least
-    post: { aa: x < 0.5 ? a.post.aa : b.post.aa, gamma: k(a.post.gamma, b.post.gamma) },
+    // and so is the finish, whose inks and kind cannot blend
+    post: {
+      aa: x < 0.5 ? a.post.aa : b.post.aa,
+      gamma: k(a.post.gamma, b.post.gamma),
+      ...((x < 0.5 ? a : b).post.finish ? { finish: (x < 0.5 ? a : b).post.finish } : {}),
+    },
     modulators: [],
     macros: [],
     presets: [],
