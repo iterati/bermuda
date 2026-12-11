@@ -4,6 +4,9 @@ import { useState } from 'react'
 import { capturePreset } from '../motion'
 import { parseScene, type Scene } from '../scene'
 import { useCtl } from './controls'
+import { LOOKS } from '../looks'
+
+const BUILT_IN = new Set(LOOKS.map((l) => l.name))
 
 type Props = {
   looks: Scene[]
@@ -96,11 +99,20 @@ export function Bank({ looks, saved, onLoad, onSave, onDelete, onError }: Props)
                   {i < 10 && <kbd>{(i + 1) % 10}</kbd>}
                   {look.name}
                 </button>
-                {saved.has(look.name) && (
-                  <button className="mini" title="delete from the browser" onClick={() => onDelete(look.name)}>
-                    ×
-                  </button>
-                )}
+                {saved.has(look.name) &&
+                  (BUILT_IN.has(look.name) ? (
+                    <button
+                      className="mini"
+                      title="your saved copy is playing in place of the built-in: drop it, back to the built-in"
+                      onClick={() => onDelete(look.name)}
+                    >
+                      ↺ built-in
+                    </button>
+                  ) : (
+                    <button className="mini" title="delete from the browser" onClick={() => onDelete(look.name)}>
+                      ×
+                    </button>
+                  ))}
               </div>
               {presets.length > 0 && (
                 <ul className="presets">

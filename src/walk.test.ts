@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { LOOKS } from './looks'
 import { advance, easeTo, newLive, setKnob } from './motion'
 import { knobsOf, resolve, type Scene } from './scene'
-import { another, CHANGE, fadeAt, kindOfStep, REROLL, reroll, turn } from './walk'
+import { another, fadeAt, kindOfStep, SPANS, REROLL, reroll, span, turn } from './walk'
 
 // a seeded random, so a test's steps are the same each run
 const seeded = (seed: number) => () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646
@@ -12,14 +12,18 @@ const moved = (a: Scene, b: Scene) =>
     .map(({ address }) => address)
 
 describe('the walk', () => {
-  it('mostly turns, sometimes rerolls, rarely changes the look, and never with stay', () => {
+  it('mostly turns and sometimes rerolls, a change of look on its own clock', () => {
     const r = seeded(7)
     const n = 20000
-    const count = { turn: 0, reroll: 0, change: 0 }
-    for (let i = 0; i < n; i++) count[kindOfStep(r, false)]++
-    expect(count.change / n).toBeCloseTo(CHANGE, 1)
+    const count = { turn: 0, reroll: 0 }
+    for (let i = 0; i < n; i++) count[kindOfStep(r)]++
     expect(count.reroll / n).toBeCloseTo(REROLL, 1)
-    for (let i = 0; i < 1000; i++) expect(kindOfStep(r, true)).not.toBe('change')
+    expect(count.turn + count.reroll).toBe(n)
+  })
+
+  it('names its spans', () => {
+    expect(SPANS.map(span)).toEqual(['10s', '20s', '30s', '1m', '2m', '5m'])
+    expect(span(90)).toBe('1m 30s')
   })
 
   it('turns a knob or two of the look, not its structure', () => {

@@ -56,8 +56,8 @@ it('boots and plays through the bank without an error', async () => {
     await page.keyboard.press(key)
     await new Promise((r) => setTimeout(r, 300))
   }
-  // a walk step that changes the look (every random draw low: a change, onto the bank's first other look) puts
-  // a new look on the other side, the knobs with it, and back brings the old one back
+  // a change of look asked for (C) puts a new look on the other side, the knobs with it, and back brings the old
+  // one back
   const walking = await browser.newPage()
   walking.on('pageerror', (e) => errors.push(String(e)))
   await walking.evaluateOnNewDocument(() => {
@@ -66,14 +66,26 @@ it('boots and plays through the bank without an error', async () => {
   await walking.goto('http://localhost:5199/', { waitUntil: 'networkidle0' })
   const titleOf = () => walking.$eval('.look-title', (e) => (e as HTMLInputElement).value)
   const before = await titleOf()
-  await walking.keyboard.press('n')
+  await walking.keyboard.press('c')
   await new Promise((r) => setTimeout(r, 500))
   const changed = await titleOf()
   await walking.keyboard.press('z')
   await new Promise((r) => setTimeout(r, 500))
   const back = await titleOf()
+  // a phone's player (?play): the walk on, next changes the look, the controls fade and a touch brings them back
+  const phone = await browser.newPage()
+  phone.on('pageerror', (e) => errors.push(String(e)))
+  await phone.goto('http://localhost:5199/?play', { waitUntil: 'networkidle0' })
+  const named = () => phone.$eval('.player-title', (e) => e.textContent)
+  const first = await named()
+  await phone.click('button[aria-label="next look"]')
+  await new Promise((r) => setTimeout(r, 500))
+  const next = await named()
+  await phone.click('button[aria-label="nudge"]')
+  await phone.click('button[aria-label="back"]')
   await browser.close()
   await server.close()
+  expect(next).not.toBe(first)
   expect(changed).not.toBe(before)
   expect(back).toBe(before)
   expect({ errors, title, fps }).toEqual({ errors: [], title: expect.any(String), fps: expect.stringMatching(/\d/) })

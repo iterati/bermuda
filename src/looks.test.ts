@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ARCHIVE, LOOKS } from './looks'
 import { nudge, homeKnob, NUDGES } from './play'
-import { allLevels, parseScene } from './scene'
+import { depthOf, parseScene } from './scene'
 
 describe('the bank', () => {
   it('is few looks, each named once and none an archived one', () => {
@@ -13,8 +13,8 @@ describe('the bank', () => {
 
   it.each(LOOKS.map((l) => [l.name, l] as const))('%s: shape and density, kept cheap, round-trips', (_, look) => {
     expect(look.macros.map((m) => m.id)).toEqual(['shape', 'density'])
-    // a look's cost grows with its levels: the bank keeps to five
-    expect(allLevels(look.levels).length).toBeLessThanOrEqual(5)
+    // a pixel's cost grows with the levels it passes through, sub-chains included: the bank keeps to five deep
+    expect(depthOf(look.levels)).toBeLessThanOrEqual(5)
     expect(parseScene(JSON.parse(JSON.stringify(look)))).toEqual(look)
   })
 

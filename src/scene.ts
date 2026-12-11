@@ -31,6 +31,10 @@ export type Scene = {
     contrast: Knob
     radius: Knob
     time: Knob
+    // the palette cut into bands, each one colour (the palette at its start), as far as flat goes: 0 a smooth
+    // gradient, 1 hard bands; both knobs, so a look blends from gradient to bands and between band counts
+    bands: Knob
+    flat: Knob
   }
   composite: 'add' | 'first'
   post: { aa: 1 | 2 | 3; gamma: Knob; finish?: Finish }
@@ -41,14 +45,15 @@ export type Scene = {
   loop?: { seconds: number }
 }
 // A print finish over the drawn picture, once per pixel after AA, as retro processes print it. The picture's
-// colour is the ink: dark prints nothing (paper), bright prints its colour, white prints black (key).
+// colour is the ink: dark prints nothing (paper), bright prints its colour, white prints black (key). Its inks are
+// the palette's bands (up to MAX_INKS), so a finish prints the look's own colours and blends as its palette does.
 //   dither    the picture in chunky pixels, size across, Bayer-dithered between paper and inks by brightness
 //   benday    flat inks in dots on a grid at 45 degrees, size apart, each dot as big as the picture is bright
 //   halftone  cyan, magenta, yellow and black dots on four grids at their screen angles, on paper
 //   poster    flat, as a screen print: paper where dim, else the ink nearest the picture's colour
 // density bends how much ink the brightness lays down; grain is the paper's, scanlines a CRT's.
 export const FINISHES = ['dither', 'benday', 'halftone', 'poster'] as const
-export const MAX_INKS = 4
+export const MAX_INKS = 8
 export type Finish = {
   kind: (typeof FINISHES)[number]
   size: Knob
@@ -56,7 +61,6 @@ export type Finish = {
   grain: Knob
   scanlines: Knob
   paper: string // '#rrggbb'
-  inks: string[] // up to MAX_INKS, '#rrggbb'
 }
 export type Preset = { name: string; values: Record<Address, number> } // a keyframe inside the look's clamps
 export type Address = string // 'levels[hexA].affine.scale'
@@ -107,6 +111,9 @@ export const VARIATIONS = [
   'polar',
   'bubble',
   'fisheye',
+  'twirl',
+  'petals',
+  'ripple',
 ] as const
 // fill: the shape's inside, solid, its edge as soft as the width (a gradient when wide); its echo rings are bands
 export const LINES = ['glow', 'smooth', 'hard', 'band', 'fill'] as const
@@ -116,7 +123,7 @@ export const MIXES = ['straight', 'short', 'long'] as const
 export const CHIPS = ['frame', 'contour', 'line', 'palette', 'post'] as const
 export const MAX_LEVELS = 32
 export const MAX_DEPTH = 16
-export const MAX_VARIANTS = 4
+export const MAX_VARIANTS = 12
 export const MAX_STOPS = 8
 
 // The hard range of every knob kind, keyed by its address with the level ids and list indices taken out
@@ -138,7 +145,7 @@ export const HARD: Record<string, [number, number]> = {
   'levels[].cell.phase': [-1, 1],
   'levels[].variants[].share': [0, 1],
   'levels[].variants[].shape.m': [1.01, 16],
-  'levels[].variants[].shape.r': [0.02, 2],
+  'levels[].variants[].shape.r': [0, 2],
   'levels[].variants[].shape.round': [0, 1],
   'levels[].variants[].shape.twist': [-180, 180],
   'levels[].colour.at': [0, 1],
@@ -156,13 +163,15 @@ export const HARD: Record<string, [number, number]> = {
   'palette.contrast': [0, 2],
   'palette.radius': [-2, 2],
   'palette.time': [-2, 2],
+  'palette.bands': [1, 16],
+  'palette.flat': [0, 1],
   'post.gamma': [0.5, 3],
   'post.finish.size': [1, 32],
   'post.finish.density': [0.2, 3],
   'post.finish.grain': [0, 1],
   'post.finish.scanlines': [0, 1],
 }
-export const STAR_N: [number, number] = [3, 16]
+export const STAR_N: [number, number] = [2, 16] // 2: a line, rounded into a stadium (an oval)
 // The knob kinds that come round, by the period they repeat over: a turn, once round the palette index, once
 // round a ring's phase. Each hard range is a whole number of periods, so a value carried past one wraps.
 export const PERIOD: Record<string, number> = {
@@ -420,10 +429,9 @@ function hex(v: unknown, path: string): string {
   return v.toLowerCase()
 }
 function finishOf(v: unknown): Finish {
-  const x = obj(v, 'post.finish', ['kind', 'size', 'density', 'grain', 'scanlines', 'paper', 'inks'])
+  // inks: a look saved when a finish had its own, now the palette's bands
+  const x = obj(v, 'post.finish', ['kind', 'size', 'density', 'grain', 'scanlines', 'paper'], ['inks'])
   const kind = oneOf(x.kind, 'post.finish.kind', FINISHES)
-  // dither, Ben-Day and poster print with inks of their own; halftone's are cyan, magenta, yellow and black
-  const inks = list(x.inks, 'post.finish.inks', kind === 'halftone' ? 0 : 1, MAX_INKS)
   return {
     kind,
     size: knob(x.size, 'post.finish.size'),
@@ -431,7 +439,6 @@ function finishOf(v: unknown): Finish {
     grain: knob(x.grain, 'post.finish.grain'),
     scanlines: knob(x.scanlines, 'post.finish.scanlines'),
     paper: hex(x.paper, 'post.finish.paper'),
-    inks: inks.map((ink, i) => hex(ink, `post.finish.inks[${i}]`)),
   }
 }
 
@@ -474,7 +481,8 @@ export function parseScene(input: unknown): Scene {
   const frame = obj(o.frame, 'frame', ['origin', 'zoom', 'turn'])
   const contour = obj(o.contour, 'contour', ['rings', 'drift', 'radialWeight'])
   const line = obj(o.line, 'line', ['kind', 'width', 'falloff', 'units'])
-  const palette = obj(o.palette, 'palette', ['stops', 'hue', 'contrast', 'radius', 'time'])
+  // bands and flat: a look saved before them is a smooth gradient
+  const palette = obj(o.palette, 'palette', ['stops', 'hue', 'contrast', 'radius', 'time'], ['bands', 'flat'])
   const post = obj(o.post, 'post', ['aa', 'gamma'], ['finish'])
   const scene: Scene = {
     name: str(o.name, 'name'),
@@ -510,6 +518,8 @@ export function parseScene(input: unknown): Scene {
       contrast: knob(palette.contrast, 'palette.contrast'),
       radius: knob(palette.radius, 'palette.radius'),
       time: knob(palette.time, 'palette.time'),
+      bands: knob(palette.bands ?? { value: 4 }, 'palette.bands'),
+      flat: knob(palette.flat ?? { value: 0 }, 'palette.flat'),
     },
     composite: oneOf(o.composite, 'composite', ['add', 'first'] as const),
     post: {

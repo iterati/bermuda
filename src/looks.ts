@@ -100,42 +100,57 @@ type SceneSpec = {
   contrast?: K
   radius?: K
   time?: K
+  bands?: K
+  flat?: K
   composite?: Scene['composite']
   aa?: Scene['post']['aa']
-  finish?: Finish
+  finish?: Print
   gamma?: K
   modulators?: Modulator[]
   macros?: Macro[]
   presets?: Preset[]
 }
 
-export const scene = (s: SceneSpec): Scene => ({
+// a finish's inks, when it names them, are the look's palette in as many hard bands
+export const scene = (s: SceneSpec, inks = s.finish?.inks): Scene => ({
   name: s.name,
   frame: { origin: [k(s.origin?.[0] ?? 0), k(s.origin?.[1] ?? 0)], zoom: k(s.zoom ?? 1), turn: k(s.turn ?? 0) },
   levels: s.levels,
   contour: { rings: k(s.rings ?? 0), drift: k(s.drift ?? 0), radialWeight: k(s.radialWeight ?? 0) },
   line: { kind: s.line ?? 'glow', width: k(s.width ?? 0.0025), falloff: k(s.falloff ?? 1.2), units: s.units ?? 'cell' },
   palette: {
-    stops: Array.isArray(s.palette) ? stopsFromHex(s.palette) : stopsFromCosine(s.palette ?? 'rainbow', 6),
+    stops: inks?.length
+      ? stopsFromHex(inks)
+      : Array.isArray(s.palette)
+        ? stopsFromHex(s.palette)
+        : stopsFromCosine(s.palette ?? 'rainbow', 6),
     hue: k(s.hue ?? 0),
     contrast: k(s.contrast ?? 1),
     radius: k(s.radius ?? 0.4),
     time: k(s.time ?? 0),
+    bands: k(s.bands ?? (inks?.length || 4)),
+    flat: k(s.flat ?? (inks?.length ? 1 : 0)),
   },
   composite: s.composite ?? 'add',
-  post: { aa: s.aa ?? 2, gamma: k(s.gamma ?? 2.2), ...(s.finish ? { finish: s.finish } : {}) },
+  post: { aa: s.aa ?? 2, gamma: k(s.gamma ?? 2.2), ...(s.finish ? { finish: finishOf(s.finish) } : {}) },
   modulators: s.modulators ?? [],
   macros: s.macros ?? [],
   presets: s.presets ?? [],
 })
 
-// a print finish (scene.ts' Finish): its inks on paper, size in pixels
+// a print finish (scene.ts' Finish): its inks (the look's palette, in bands) on paper, size in pixels
+type Print = Finish & { inks?: string[] }
+const finishOf = (p: Print): Finish => {
+  const f = { ...p }
+  delete f.inks
+  return f
+}
 const print = (
   kind: Finish['kind'],
   paper: string,
   inks: string[],
   o: { size?: K; density?: K; grain?: K; scanlines?: K } = {},
-): Finish => ({
+): Print => ({
   kind,
   size: k(o.size ?? 6),
   density: k(o.density ?? 1),
@@ -833,11 +848,76 @@ const PASTEL = ['#f6d6d6', '#f6c1a6', '#faedcb', '#c9e4de', '#c6def1', '#dbcdf0'
 const MIDCENTURY = ['#264653', '#2a9d8f', '#e9c46a', '#f4a261', '#e76f51', '#f1faee']
 const BAUHAUS = ['#d62828', '#f7b801', '#1d4e89', '#f1e9da', '#111111']
 const SUNSET = ['#2d1e4f', '#6b2d5c', '#c0456b', '#f08a5d', '#f9c74f', '#fdf0d5']
+const GROOVY = ['#ff3d8b', '#ff9a1f', '#f4f01e', '#7ed957', '#18c6b0', '#8a4fff']
+const POP = ['#e03a2f', '#f2c40f', '#2a62c9', '#e8559a']
 const SEVENTIES = ['#3b1f0f', '#8c3b12', '#e07b24', '#f2b134', '#7a8c2e', '#f4e3c1']
-// a palette of flat colours: each held across its own share, the next coming in over a short blend
-const flat = (hexes: string[]) => hexes.slice(0, 4).flatMap((h) => [h, h])
+// a palette's first four colours, for a look in four flat bands (bands: 4, flat: 1)
+const flat = (hexes: string[]) => hexes.slice(0, 4)
+// a circle, and a shape of no size, for a cell whose sub-chain draws it (or a blank one)
+const CIRCLE = (r: number) => star(4, 2, r, { round: 1 })
+const NONE = star(4, 2, 0)
+// Bauhaus': its eleven shapes by name, each's share's period (primes, in clock units), and its inks, the ground's last
+const BAUHAUS_SHAPES: [string, Shape][] = [
+  ['blank', NONE],
+  ['circle', CIRCLE(0.42)],
+  ['triangle', star(3, 2, 0.5, { twist: 30 })],
+  ['square', star(4, 2, 0.46, { twist: 45 })],
+  ['rounded box', star(4, 2, 0.48, { round: 0.5, twist: 45 })],
+  ['pentagon', star(5, 2, 0.46)],
+  ['hexagon', star(6, 2, 0.46)],
+  ['octagon', star(8, 2, 0.46)],
+  ['cross', star(4, 4, 0.48, { round: 0.2 })],
+  ['rounded cross', star(4, 3, 0.5, { round: 0.3 })],
+  ['oval', star(2, 2, 0.46, { round: 0.5 })],
+]
+const BAUHAUS_PERIODS = [23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67]
+const BAUHAUS_INKS = ['#d62828', '#f7b801', '#1d4e89', '#111111', '#f1e9da']
+// Mosaic's: a group's tile, filling its hex cell, and the gem over it, one of four
+const tile = (id: string, shape: Shape) => level(id, { e2: HEX, shape, at: 0, speed: 1, cellSpread: 1 })
+const gem = (id: string) =>
+  level(id, {
+    e2: HEX,
+    variants: [
+      { share: 0.3, shape: star(6, 1.5, 0.2, { round: 0.2 }) },
+      { share: 0.25, shape: CIRCLE(0.17) },
+      { share: 0.25, shape: star(4, 2, 0.15, { twist: 45 }) },
+      { share: 0.2, shape: star(5, 2.5, 0.22) },
+    ],
+    at: 0.5,
+    speed: 1,
+    cellSpread: 0.6,
+  })
+const GEMS = [1, 2, 3, 4].map((k) => `levels[cell].variants[${k - 1}].below[g${k}]`)
+const TILES = [1, 2, 3, 4].map((k) => `levels[cell].variants[${k - 1}].below[t${k}]`)
+// Groovy's: a cell's motif, twisted by its variations (on top of linear) and round one of four shapes, each cell
+// its own colour; GROOVE the address of one, by its id
+const motif = (id: string, vary: [VariationKind, K][], e2: [number, number] = SQUARE, size = 1) =>
+  level(id, {
+    e2,
+    vary: [['linear', 1], ...vary],
+    variants: [
+      { share: 0.3, shape: CIRCLE(0.5 * size) },
+      { share: 0.25, shape: star(4, 2, 0.48 * size, { round: 0.3 }) },
+      { share: 0.25, shape: star(6, 3, 0.56 * size) },
+      { share: 0.2, shape: star(5, 2.5, 0.56 * size) },
+    ],
+    at: size < 1 ? 0.55 : 0.1,
+    speed: 1,
+    cellSpread: 1,
+  })
+// a flower: its centre (the motif small, another colour) over its petals over its own ground, all twisted alike
+const flower = (id: string, vary: [VariationKind, K][], k: number) => [
+  motif(`${id}Centre`, vary, HEX, 0.4),
+  motif(id, vary, HEX),
+  level(`ground${k}`, { shape: star(4, 2, 2), at: 0.3, speed: 1, cellSpread: 1 }),
+]
+const GROOVE = (id: string) => {
+  const k = ['cw', 'ccw', 'bloom', 'wave', 'daisy', 'rose', 'pinwheel', 'pond'].indexOf(id) % 4
+  return `levels[cell].variants[${k}].below[${id}]`
+}
 // the last level of a Solid: one shape over all, in the palette at at
-const ground = (at: number) => level('ground', { shape: star(4, 2, 2), at, speed: 1 })
+const groundOf = (id: string, at: number) => level(id, { shape: star(4, 2, 2), at, speed: 1 })
+const ground = (at: number) => groundOf('ground', at)
 const hexPreset = (name: string, hexes: string[]): Preset => ({
   name,
   values: Object.fromEntries(
@@ -850,7 +930,7 @@ const hexPreset = (name: string, hexes: string[]): Preset => ({
 export const LOOKS: Scene[] = [
   banked({
     name: 'Tapestry 1 - Hex lace',
-    zoom: 1.78,
+    zoom: 0.5,
     levels: [
       ...linked('star', 2, { scale: 1.75, shape: star(6, 3, 0.5), at: 0, speed: 0.4, cellSpread: 0.15 }),
       ...linked('hex', 2, {
@@ -861,11 +941,10 @@ export const LOOKS: Scene[] = [
         cellSpread: 0.15,
       }),
     ],
-    radialWeight: 0.8,
     rings: { value: 3.8, spread: -2.5 },
     drift: 0.25,
     line: 'band',
-    width: { value: 0.012, spread: 0.03 },
+    width: { value: 0.008, spread: 0.02 },
     falloff: 0.3,
     time: 1 / 3,
     shape: shape(0.4, [
@@ -879,6 +958,9 @@ export const LOOKS: Scene[] = [
       ['contour.rings', 1.5, 6],
     ]),
     modulators: [
+      // the centre wanders the screen on two slow waves, so the canvas goes on and its focus moves
+      mod('panX', 'cos', 37, [['frame.origin[0]', 2]]),
+      mod('panY', 'cos', 53, [['frame.origin[1]', 1.6]], { phase: 0.3 }),
       mod('breathe', 'cos', 60, [['levels[star1].affine.scale', 0.2]]),
       mod('size', 'tri', 17, [['levels[hex1].variants[0].shape.r', 0.12]]),
       mod('hue', 'ramp', 90, [['palette.hue', 180]]),
@@ -887,15 +969,14 @@ export const LOOKS: Scene[] = [
   }),
   banked({
     name: 'Tapestry 2 - Star kaleidoscope',
-    zoom: 1.78,
+    zoom: 0.5,
     levels: linked('st', 4, {
       scale: 1.5,
       variants: [4, 6, 8, 12].map((n) => ({ share: 0.25, shape: star(n, n - 0.1, 0.5, { round: 0.5 }) })),
       at: { value: 0, spread: 1 },
       speed: 0.4,
     }),
-    radialWeight: 1,
-    falloff: 1.1,
+    falloff: 1.3,
     gamma: 1,
     shape: shape(
       0.9,
@@ -903,9 +984,12 @@ export const LOOKS: Scene[] = [
     ),
     density: density(0.5, [
       ['levels[st1].affine.scale', 1.1, 1.9],
-      ['contour.radialWeight', 2, 0.3],
+      ['line.falloff', 1.7, 1],
     ]),
     modulators: [
+      // the centre wanders the screen on two slow waves, so the canvas goes on and its focus moves
+      mod('panX', 'cos', 37, [['frame.origin[0]', 2]]),
+      mod('panY', 'cos', 53, [['frame.origin[1]', 1.6]], { phase: 0.3 }),
       mod('scale', 'cos', 30, [['levels[st1].affine.scale', 0.3]], { phase: 0.5 }),
       mod(
         'morph',
@@ -913,14 +997,14 @@ export const LOOKS: Scene[] = [
         7,
         [0, 1, 2, 3].map((v) => [`levels[st1].variants[${v}].shape.round`, 0.5, 0.5] as [Address, number, number]),
       ),
-      mod('gain', 'cos', 5, [['contour.radialWeight', 0.6]], { phase: 0.5 }),
+      mod('gain', 'cos', 5, [['line.width', 0.001]], { phase: 0.5 }),
       mod('hue', 'cos', 25, [['palette.hue', 20]], { phase: 0.25 }),
     ],
     presets: [palettePreset('Embers', 'ember'), palettePreset('Forest', 'forest'), palettePreset('Ice', 'ice')],
   }),
   banked({
     name: 'Tapestry 3 - Starburst',
-    zoom: 1.78,
+    zoom: 0.5,
     levels: [
       level('core', {
         scale: 0.15,
@@ -946,7 +1030,8 @@ export const LOOKS: Scene[] = [
       level('a2', { link: 'a1', scale: 3, turn: 45, shape: spokes(4, 0.5), at: 0.5 }),
       level('b2', { link: 'b1', scale: 4, turn: -45, shape: spokes(8, 0.5), at: 0.75 }),
     ],
-    radialWeight: 1,
+    // the rays fade outward, the lattice behind them reaches the edges
+    radialWeight: { value: 1, spread: -4 },
     line: 'smooth',
     width: { value: 0.004, spread: 0.03 },
     falloff: 1,
@@ -960,6 +1045,9 @@ export const LOOKS: Scene[] = [
       ['levels[b1].affine.scale', 1.2, 3.2],
     ]),
     modulators: [
+      // the centre wanders the screen on two slow waves, so the canvas goes on and its focus moves
+      mod('panX', 'cos', 37, [['frame.origin[0]', 2]]),
+      mod('panY', 'cos', 53, [['frame.origin[1]', 1.6]], { phase: 0.3 }),
       mod('spin', 'ramp', 283, [['frame.turn', 180]]),
       mod('pulse', 'cos', 30, [
         ['levels[a1].affine.scale', 0.12],
@@ -982,6 +1070,7 @@ export const LOOKS: Scene[] = [
   }),
   banked({
     name: 'Tapestry 4 - Lattice',
+    zoom: 0.5,
     levels: [
       level('base', { scale: 0.8, e2: [0.25, 0.933], shape: star(6, 2, 0.45, { twist: 30 }), at: 0 }),
       ...linked('nest', 2, {
@@ -1018,37 +1107,65 @@ export const LOOKS: Scene[] = [
   // on a ground that fills what the shapes leave
   banked({
     name: 'Solid 1 - Mosaic',
-    zoom: 1.4,
+    zoom: 0.25,
+    // each hex cell one of four tiles (hexagon, circle, star, triangle) holding one of four gems: the cell's group
+    // draws nothing itself, its sub-chain the gem first, on top, the tile under it and the ground under both (a
+    // sub-chain's end is the end of the chain). Inside a cell, sizes change by radius: a level scaled up would
+    // spill into its neighbours.
     levels: [
-      level('gem', {
-        scale: 0.9,
+      level('cell', {
         e2: HEX,
-        shape: star(6, 1.5, 0.22, { round: 0.2 }),
-        at: 0.5,
-        speed: 1,
-        cellSpread: 0.6,
+        parity: true,
+        variants: [
+          { share: 0.35, shape: NONE, below: [gem('g1'), tile('t1', star(6, 2, 0.47)), groundOf('ground1', 0.75)] },
+          { share: 0.25, shape: NONE, below: [gem('g2'), tile('t2', CIRCLE(0.45)), groundOf('ground2', 0.75)] },
+          { share: 0.2, shape: NONE, below: [gem('g3'), tile('t3', star(6, 3, 0.5)), groundOf('ground3', 0.75)] },
+          { share: 0.2, shape: NONE, below: [gem('g4'), tile('t4', star(3, 2, 0.5)), groundOf('ground4', 0.75)] },
+        ],
       }),
-      level('tile', { e2: HEX, parity: true, shape: star(6, 2, 0.47), at: 0, speed: 1, cellSpread: 1 }),
-      ground(0.75),
     ],
     line: 'fill',
     width: 0.008,
     composite: 'first',
     palette: flat(JEWEL),
+    bands: 4,
+    flat: 1,
     radius: 0,
     time: 0.02,
     gamma: 1,
+    // shape: the gems sharper, the hexagons rounder, the stars spikier, the triangles to stars
     shape: shape(0.2, [
-      ['levels[gem].variants[0].shape.m', 1.2, 6],
-      ['levels[tile].variants[0].shape.round', 0, 1],
+      ...GEMS.map((g): [Address, number, number] => [`${g}.variants[0].shape.m`, 1.2, 6]),
+      ['levels[cell].variants[0].below[t1].variants[0].shape.round', 0, 1],
+      ['levels[cell].variants[2].below[t3].variants[0].shape.m', 2.2, 5],
+      ['levels[cell].variants[3].below[t4].variants[0].shape.m', 2, 2.8],
     ]),
+    // density: the tiles small to big, and the gems big to small
     density: density(0.6, [
-      ['levels[tile].variants[0].shape.r', 0.35, 0.5],
-      ['levels[gem].variants[0].shape.r', 0.1, 0.35],
+      ...TILES.map((t, k): [Address, number, number] => [
+        `${t}.variants[0].shape.r`,
+        [0.47, 0.45, 0.5, 0.5][k] * 0.65,
+        [0.47, 0.45, 0.5, 0.5][k],
+      ]),
+      ...GEMS.map((g): [Address, number, number] => [`${g}.affine.scale`, 0.6, 1]),
     ]),
     modulators: [
-      mod('turn', 'tri', 30, [['levels[gem].cell.turn', 60]]),
-      mod('shimmer', 'steps', 8, [['levels[gem].colour.at', 0.25]], { steps: [0, 1, 0.5, 0.25], glide: 0.3 }),
+      mod(
+        'turn',
+        'tri',
+        30,
+        GEMS.map((g): [Address, number] => [`${g}.cell.turn`, 60]),
+      ),
+      mod(
+        'shimmer',
+        'steps',
+        8,
+        GEMS.map((g): [Address, number] => [`${g}.colour.at`, 0.25]),
+        {
+          steps: [0, 1, 0.5, 0.25],
+          glide: 0.3,
+        },
+      ),
     ],
     presets: [
       hexPreset('Mid-century', flat(MIDCENTURY)),
@@ -1058,7 +1175,7 @@ export const LOOKS: Scene[] = [
   }),
   banked({
     name: 'Solid 2 - Gradient blooms',
-    zoom: 1.2,
+    zoom: 0.5,
     levels: [
       ...linked('bloom', 2, {
         scale: { value: 1.2, spread: 0.6 },
@@ -1094,13 +1211,19 @@ export const LOOKS: Scene[] = [
   }),
   banked({
     name: 'Solid 3 - Stripes',
-    zoom: 1.3,
+    zoom: 0.25,
     levels: [
+      // stripes round one of four shapes, cell by cell
       level('band', {
         scale: 0.7,
         e2: SQUARE,
         parity: true,
-        shape: star(4, 2, 0.5, { round: 0.3 }),
+        variants: [
+          { share: 0.3, shape: star(4, 2, 0.5, { round: 0.3 }) },
+          { share: 0.25, shape: CIRCLE(0.5) },
+          { share: 0.25, shape: star(3, 2, 0.55, { twist: 30 }) },
+          { share: 0.2, shape: star(6, 2, 0.5) },
+        ],
         at: 0,
         speed: 1,
         cellSpread: 0.5,
@@ -1114,10 +1237,15 @@ export const LOOKS: Scene[] = [
     falloff: 0.4,
     composite: 'first',
     palette: MIDCENTURY,
+    bands: 6,
+    flat: 1,
     radius: 0.2,
     gamma: 1,
+    // shape: the squares rounder, the triangles to stars, the hexagons to stars, the grid square to hex
     shape: shape(0.3, [
       ['levels[band].variants[0].shape.round', 0, 1],
+      ['levels[band].variants[2].shape.m', 2, 3],
+      ['levels[band].variants[3].shape.m', 2, 4],
       ['levels[band].lattice.e2[0]', 0, 0.5],
       ['levels[band].lattice.e2[1]', 1, R3 / 2],
     ]),
@@ -1128,97 +1256,128 @@ export const LOOKS: Scene[] = [
     modulators: [mod('turn', 'tri', 24, [['levels[band].cell.turn', 45]])],
     presets: [hexPreset('Seventies', SEVENTIES), hexPreset('Jewel', JEWEL), hexPreset('Bauhaus', BAUHAUS)],
   }),
+  // each cell one of four groups, turned by the quarter: a circle or a square holding one of four small shapes, a
+  // 2x2 of them, or a triangle; each shape its own band. The block draws nothing itself: its groups' sub-chains
+  // draw the small shape first, on top (composite 'first'), and the big one under it.
+  // one flat shape a cell on a plain ground, from eleven (blank among them), each turned by the quarter and in one of
+  // four colours; each shape's share rises and falls on its own slow wave (prime periods, so the mix never
+  // repeats), held at none while its wave is below zero, so between a few and all of them are in play at once
   banked({
     name: 'Solid 4 - Bauhaus',
-    zoom: 1.2,
+    zoom: 0.5,
     levels: [
       level('block', {
-        scale: 2.4,
+        scale: 1.8,
         e2: SQUARE,
         parity: true,
-        variants: [
-          { share: 0.5, shape: star(4, 2, 0.4) },
-          { share: 0.5, shape: star(4, 2, 0.42, { round: 1 }) },
-        ],
-        at: 0.1,
+        cellTurn: 90,
+        variants: BAUHAUS_SHAPES.map(([, shape]) => ({ share: 0.3, shape })),
+        at: 0,
         speed: 1,
-        cellSpread: 1,
+        cellSpread: 0.8,
       }),
-      ground(0.85),
+      ground(0.9),
     ],
     line: 'fill',
     width: 0.006,
     composite: 'first',
-    palette: flat(BAUHAUS),
+    palette: BAUHAUS_INKS,
+    bands: 5,
+    flat: 1,
     radius: 0,
     gamma: 1,
-    shape: shape(0.5, [
-      ['levels[block].variants[0].share', 1, 0],
-      ['levels[block].variants[0].shape.m', 1.3, 2],
+    // shape: sharp to soft corners, every polygon rounding toward a circle, the cross thin to fat
+    shape: shape(0.2, [
+      ...[3, 5, 6, 7].map((k): [Address, number, number] => [`levels[block].variants[${k}].shape.round`, 0, 0.6]),
+      ['levels[block].variants[8].shape.round', 0.12, 0.35],
     ]),
-    density: density(0.5, [
-      ['levels[block].affine.scale', 1.2, 3.6],
-      ['levels[block].variants[1].shape.r', 0.25, 0.48],
-    ]),
+    // density: bigger to smaller cells
+    density: density(0.4, [['levels[block].affine.scale', 1.1, 3]]),
     modulators: [
       mod('turn', 'steps', 16, [['levels[block].cell.turn', 45]], { steps: [0, 1, 1, 0], glide: 0.5 }),
-      mod('swap', 'steps', 12, [['levels[block].colour.at', 0.25]], { steps: [0, 1, 0.5, 0], glide: 0.2 }),
+      // the rounded box breathes from square to circle and back
+      mod('box', 'cos', 13, [['levels[block].variants[4].shape.round', 0.5]]),
+      ...BAUHAUS_SHAPES.map(([name], k) =>
+        mod(name, 'cos', BAUHAUS_PERIODS[k], [[`levels[block].variants[${k}].share`, 0.55]], { phase: k / 7 }),
+      ),
     ],
     presets: [
-      hexPreset('Mid-century', flat(MIDCENTURY)),
-      hexPreset('Jewel', flat(JEWEL)),
-      hexPreset('Seventies', flat(SEVENTIES)),
+      hexPreset('Mid-century', ['#264653', '#2a9d8f', '#e9c46a', '#e76f51', '#f1faee']),
+      hexPreset('Jewel', ['#1b3a6b', '#2f8f9d', '#e0b84c', '#c2412d', '#f2ead8']),
+      hexPreset('Seventies', ['#3b1f0f', '#8c3b12', '#e07b24', '#7a8c2e', '#f4e3c1']),
     ],
   }),
 
-  // Groovy: swirls and spirals
+  // Groovy: swirls, spirals and flowers. Each motif is a cell's own (twirl, petals and ripple fade out at the
+  // cell's edge), so the picture is as groovy at the edges as in the middle, a field of them zoomed out.
   banked({
-    name: 'Groovy 1 - Swirl',
-    zoom: 1.1,
+    name: 'Groovy 1 - Swirls',
+    zoom: 0.25,
     levels: [
-      level('swirl', {
-        scale: 0.8,
-        vary: [
-          ['linear', 0.6],
-          ['swirl', { value: 0.4, play: [0, 1] }],
+      // each cell one of four motifs: twirled one way or the other, petalled or rippled, round one of four shapes
+      level('cell', {
+        e2: SQUARE,
+        variants: [
+          { share: 0.3, shape: NONE, below: [motif('cw', [['twirl', 0.6]]), groundOf('ground1', 0.85)] },
+          { share: 0.3, shape: NONE, below: [motif('ccw', [['twirl', -0.6]]), groundOf('ground2', 0.85)] },
+          {
+            share: 0.2,
+            shape: NONE,
+            below: [
+              motif('bloom', [
+                ['petals', 0.8],
+                ['twirl', 0.2],
+              ]),
+              groundOf('ground3', 0.85),
+            ],
+          },
+          { share: 0.2, shape: NONE, below: [motif('wave', [['ripple', 0.8]]), groundOf('ground4', 0.85)] },
         ],
-        e2: HEX,
-        shape: star(6, 2, 0.45, { round: 1 }),
-        at: 0.2,
-        speed: 1,
-        cellSpread: 0.4,
       }),
-      ground(0.85),
     ],
-    rings: 5,
-    drift: 1,
-    line: 'smooth',
-    width: 0.05,
-    falloff: 0.6,
+    rings: 6,
+    drift: 0.8,
+    line: 'band',
+    width: 0.03,
+    falloff: 0.4,
     composite: 'first',
     palette: SEVENTIES,
-    radius: 0.3,
+    bands: 6,
+    flat: 1,
+    radius: 0,
     gamma: 1,
-    shape: shape(0.4, [['levels[swirl].variations[1].weight', 0, 1]]),
+    // shape: the twirls, petals and ripples none to strong
+    shape: shape(0.5, [
+      [`${GROOVE('cw')}.variations[1].weight`, 0, 1.2],
+      [`${GROOVE('ccw')}.variations[1].weight`, 0, -1],
+      [`${GROOVE('bloom')}.variations[1].weight`, 0, 1.4],
+      [`${GROOVE('wave')}.variations[1].weight`, 0, 1.4],
+    ]),
+    // density: fewer to more stripes, bigger to smaller cells
     density: density(0.4, [
-      ['contour.rings', 2, 10],
-      ['levels[swirl].affine.scale', 0.5, 1.3],
+      ['contour.rings', 3, 10],
+      ['levels[cell].affine.scale', 0.6, 1.6],
     ]),
     modulators: [
-      mod('swirl', 'cos', 20, [['levels[swirl].variations[1].weight', 0.2]]),
-      mod('turn', 'ramp', 60, [['frame.turn', 180]]),
+      mod('breathe', 'cos', 16, [
+        [`${GROOVE('cw')}.variations[1].weight`, 0.3],
+        [`${GROOVE('ccw')}.variations[1].weight`, 0.3],
+        [`${GROOVE('bloom')}.variations[1].weight`, 0.3],
+      ]),
     ],
-    presets: [palettePreset('Rainbow', 'rainbow'), hexPreset('Pastel', PASTEL), hexPreset('Jewel', JEWEL)],
+    presets: [hexPreset('Jewel', JEWEL), hexPreset('Mid-century', MIDCENTURY), hexPreset('Sunset', SUNSET)],
   }),
   banked({
     name: 'Groovy 2 - Spiral',
-    zoom: 0.6,
+    zoom: 0.25,
     levels: [
       level('spiral', {
         scale: 1,
         vary: [['polar', 1]],
         e2: [0.3, 1],
-        shape: star(4, 2, 0.45, { round: 1 }),
+        // one shape for the arms, which a cell's own would cut at its edge: it morphs in time instead, circle to
+        // pentagon to star (the shape and soften modulators)
+        shape: star(5, 2, 0.45, { round: 1 }),
         at: 0,
         cellSpread: 0.3,
       }),
@@ -1233,7 +1392,7 @@ export const LOOKS: Scene[] = [
     radius: 0.5,
     shape: shape(0.6, [
       ['levels[spiral].lattice.e2[0]', 0, 0.5],
-      ['levels[spiral].variants[0].shape.round', 0, 1],
+      ['levels[spiral].variants[0].shape.r', 0.38, 0.5],
     ]),
     density: density(0.4, [
       ['levels[spiral].affine.scale', 0.5, 2.5],
@@ -1241,114 +1400,169 @@ export const LOOKS: Scene[] = [
     ]),
     modulators: [
       mod('wind', 'cos', 30, [['levels[spiral].lattice.e2[0]', 0.1]]),
+      mod('soften', 'cos', 22, [['levels[spiral].variants[0].shape.round', 0.5]]),
+      mod('star', 'cos', 37, [['levels[spiral].variants[0].shape.m', 1.4]], { phase: 0.5 }),
       mod('hue', 'ramp', 40, [['palette.hue', 180]]),
     ],
     presets: [hexPreset('Seventies', SEVENTIES), hexPreset('Mid-century', MIDCENTURY), palettePreset('Dusk', 'dusk')],
   }),
   banked({
-    name: 'Groovy 3 - Poster',
-    zoom: 1.2,
+    name: 'Groovy 3 - Flower power',
+    zoom: 0.25,
     levels: [
-      level('melt', {
-        scale: 0.8,
-        vary: [
-          ['linear', 0.7],
-          ['swirl', { value: 0.3, play: [0, 0.8] }],
-          ['sinusoidal', 0.4],
-        ],
+      // a field of flowers, one of four kinds a hex cell, three colours each: a centre over the petals over its own
+      // ground, the fill's rings banding each so the colours under it show through
+      level('cell', {
         e2: HEX,
-        shape: star(6, 2, 0.45, { round: 0.8 }),
-        at: 0,
-        cellSpread: 0.5,
+        variants: [
+          {
+            share: 0.3,
+            shape: NONE,
+            below: flower(
+              'daisy',
+              [
+                ['petals', 1],
+                ['twirl', 0.15],
+              ],
+              1,
+            ),
+          },
+          {
+            share: 0.3,
+            shape: NONE,
+            below: flower(
+              'rose',
+              [
+                ['petals', 0.6],
+                ['twirl', 0.5],
+              ],
+              2,
+            ),
+          },
+          { share: 0.2, shape: NONE, below: flower('pinwheel', [['twirl', -0.8]], 3) },
+          { share: 0.2, shape: NONE, below: flower('pond', [['ripple', 1]], 4) },
+        ],
       }),
     ],
-    line: 'smooth',
-    width: 0.06,
-    falloff: 0.6,
-    rings: 4,
-    drift: 1.5,
-    aa: 1,
-    finish: print('poster', '#2b0f3a', ['#ff3d8b', '#ff9a1f', '#f4f01e', '#18c6b0'], { density: 1.3, grain: 0.1 }),
-    shape: shape(0.4, [['levels[melt].variations[1].weight', 0, 0.8]]),
+    line: 'fill',
+    width: 0.03,
+    rings: 2,
+    drift: 0.8,
+    composite: 'first',
+    palette: GROOVY,
+    bands: 6,
+    flat: 0.6,
+    radius: 0.15,
+    time: 0.03,
+    gamma: 1,
+    // shape: the petals and twirls none to strong
+    shape: shape(0.5, [
+      [`${GROOVE('daisy')}.variations[1].weight`, 0.2, 1.6],
+      [`${GROOVE('rose')}.variations[2].weight`, 0, 1],
+      [`${GROOVE('pinwheel')}.variations[1].weight`, 0, -1],
+      [`${GROOVE('pond')}.variations[1].weight`, 0.2, 1.6],
+    ]),
+    // density: fewer to more bands, bigger to smaller flowers
     density: density(0.3, [
-      ['contour.rings', 2, 10],
-      ['levels[melt].affine.scale', 0.5, 1.3],
+      ['contour.rings', 1, 5],
+      ['levels[cell].affine.scale', 0.6, 1.6],
     ]),
     modulators: [
-      mod('swirl', 'cos', 20, [['levels[melt].variations[1].weight', 0.2]]),
-      mod('hue', 'ramp', 30, [['palette.hue', 180]]),
-      mod('breathe', 'cos', 12, [['levels[melt].affine.scale', 0.15]]),
+      mod('sway', 'cos', 14, [
+        [`${GROOVE('rose')}.variations[2].weight`, 0.3],
+        [`${GROOVE('pinwheel')}.variations[1].weight`, 0.3],
+      ]),
     ],
+    presets: [hexPreset('Seventies', SEVENTIES), hexPreset('Sunset', SUNSET), hexPreset('Jewel', JEWEL)],
   }),
 
   // Retro: the print finishes, at AA 1, as the finish hides the edges AA would smooth
+  // pop art: bold filled shapes, one of four a cell, in Ben-Day dots of four bright inks on newsprint
   banked({
     name: 'Retro 1 - Comic',
-    zoom: 1.4,
+    zoom: 0.25,
     levels: [
-      level('pop', { scale: 0.8, e2: HEX, shape: star(8, 3, 0.42, { round: 0.2 }), at: 0, cellSpread: 0.5 }),
-      level('dot', { scale: R3, turn: 30, e2: HEX, shape: star(4, 2, 0.3, { round: 0.6 }), at: 0.5 }),
+      level('pop', {
+        e2: HEX,
+        parity: true,
+        variants: [
+          { share: 0.3, shape: star(8, 3, 0.5) },
+          { share: 0.25, shape: CIRCLE(0.42) },
+          { share: 0.25, shape: star(5, 2.5, 0.5) },
+          { share: 0.2, shape: star(4, 2, 0.4, { round: 0.2 }) },
+        ],
+        at: 0,
+        speed: 1,
+        cellSpread: 1,
+      }),
+      ground(0.4),
     ],
-    line: 'smooth',
-    width: 0.03,
-    falloff: 0.8,
-    rings: 0.5,
-    drift: 0.6,
+    line: 'fill',
+    width: 0.01,
+    composite: 'first',
+    radius: 0,
+    gamma: 1,
     aa: 1,
-    finish: print('benday', '#f3ead2', ['#e03a2f', '#f2c40f', '#2a62c9', '#1a1a1a'], {
-      size: 7,
-      density: 0.7,
-      grain: 0.15,
-    }),
+    finish: print('benday', '#f3ead2', POP, { size: 7, density: 0.6, grain: 0.15 }),
+    // shape: the bursts spikier, the circles to squares
     shape: shape(0.3, [
-      ['levels[pop].variants[0].shape.m', 1.5, 7],
-      ['levels[dot].variants[0].shape.round', 0, 1],
+      ['levels[pop].variants[0].shape.m', 2.5, 7],
+      ['levels[pop].variants[1].shape.round', 1, 0.2],
     ]),
     density: density(0.4, [
-      ['levels[pop].affine.scale', 0.5, 1.3],
-      ['line.width', 0.015, 0.06],
+      ['levels[pop].affine.scale', 0.6, 1.6],
+      ['post.finish.size', 10, 5],
     ]),
     modulators: [
       mod('twist', 'tri', 24, [['levels[pop].variants[0].shape.twist', 40]]),
-      mod('hue', 'ramp', 40, [['palette.hue', 180]]),
-      mod('pulse', 'cos', 4, [['levels[dot].variants[0].shape.r', 0.1]]),
+      mod('pulse', 'cos', 4, [['levels[pop].variants[1].shape.r', 0.06]]),
+      mod('swap', 'steps', 8, [['levels[pop].colour.at', 0.25]], { steps: [0, 1, 0.5, 0.25], glide: 0.2 }),
     ],
   }),
+  // a colour photo on newsprint: soft blooms of saturated colour fading out to the paper, which halftone separates
+  // into cyan, magenta, yellow and black dots on their own screen angles, shrinking as each bloom fades
   banked({
     name: 'Retro 2 - Newsprint',
-    zoom: 1.6,
+    zoom: 0.5,
     levels: [
-      level('sq', {
-        scale: 0.9,
-        vary: [
-          ['linear', 1],
-          ['swirl', { value: 0.15, play: [0, 0.5] }],
+      level('bloom', {
+        e2: HEX,
+        variants: [
+          { share: 0.6, shape: CIRCLE(0.34) },
+          { share: 0.4, shape: star(6, 2, 0.34, { round: 0.5 }) },
         ],
-        e2: SQUARE,
-        shape: star(4, 2, 0.45, { round: 0.4 }),
         at: 0,
-        cellSpread: 0.6,
+        speed: 1,
+        cellSpread: 1,
       }),
-      level('hx', { scale: R3, turn: 30, e2: HEX, shape: star(6, 2, 0.4, { round: 0.3 }), at: 0.4 }),
     ],
-    line: 'glow',
-    width: 0.006,
-    falloff: 1,
-    rings: 0.4,
-    drift: 0.3,
+    line: 'fill',
+    width: 0.12,
+    falloff: 1.2,
+    composite: 'first',
+    palette: GROOVY,
+    bands: 6,
+    flat: 0.7,
+    radius: 0.2,
+    time: 0.04,
+    gamma: 1,
     aa: 1,
-    finish: print('halftone', '#efe6d0', [], { size: 5, density: 0.8, grain: 0.3 }),
-    shape: shape(0.3, [
-      ['levels[sq].variants[0].shape.round', 0, 1],
-      ['levels[hx].variants[0].shape.m', 1.3, 4],
-    ]),
-    density: density(0.3, [
-      ['levels[sq].affine.scale', 0.6, 1.6],
-      ['contour.rings', 0, 2],
+    finish: print('halftone', '#efe6d0', [], { size: 5, density: 0.9, grain: 0.3 }),
+    // shape: the blooms rounder to hexagons
+    shape: shape(0.3, [['levels[bloom].variants[1].shape.round', 1, 0]]),
+    // density: bigger to smaller blooms, sharp to soft, the screen coarser to finer
+    density: density(0.4, [
+      ['levels[bloom].affine.scale', 0.7, 1.8],
+      ['line.width', 0.05, 0.2],
+      ['post.finish.size', 8, 3.5],
     ]),
     modulators: [
-      mod('swirl', 'cos', 30, [['levels[sq].variations[1].weight', 0.15]]),
-      mod('hue', 'ramp', 45, [['palette.hue', 180]]),
+      mod('breathe', 'cos', 20, [
+        ['levels[bloom].variants[0].shape.r', 0.08],
+        ['levels[bloom].variants[1].shape.r', 0.08],
+      ]),
+      mod('drift', 'cos', 45, [['levels[bloom].affine.turn', 30]]),
     ],
+    presets: [hexPreset('Sunset', SUNSET), hexPreset('Jewel', JEWEL), hexPreset('Seventies', SEVENTIES)],
   }),
 ]

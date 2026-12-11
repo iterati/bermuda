@@ -57,18 +57,27 @@ import { Picture, type Side } from './ui/Picture'
 import {
   another,
   BACK_STEPS,
-  FADE,
   fadeAt,
   GLIDE,
+  SPANS,
   kindOfStep,
   newWalk,
   PACE_NAMES,
   PACES,
   reroll,
   turn,
+  SKIP_FADE,
   type Back,
   type Fade,
+  span,
+  type Step,
 } from './walk'
+import { Player } from './ui/Player'
+
+// a phone, or any screen with ?play: the player alone (Player.tsx), the walk playing; ?full the whole app anywhere
+const QUERY = new URLSearchParams(location.search)
+const PLAYER =
+  !QUERY.has('full') && (QUERY.has('play') || matchMedia('(pointer: coarse) and (max-width: 900px)').matches)
 
 const STORE = 'bermuda.looks'
 const CONTROLS = 'bermuda.midi'
@@ -116,9 +125,14 @@ export function App() {
   const [side, setSide] = useState<Side>('a')
   const [fader, setFader] = useState(0)
   // the walk (walk.ts): its controls, its fade across, and when it last stepped and what its steps left from
-  const [walk, setWalk] = useState(newWalk)
+  const [walk, setWalk] = useState(() => ({ ...newWalk(), on: PLAYER }))
   const [fade, setFade] = useState<Fade | null>(null)
-  const walked = useRef<{ last: number; back: Back[] }>({ last: 0, back: [] })
+  // when it last stepped, when the look on show came in (its fade landed), and what its steps left from
+  const walked = useRef<{ last: number; landed: number; back: Back[] }>({
+    last: performance.now(),
+    landed: performance.now(),
+    back: [],
+  })
   // a hand on the fader takes it from the walk's fade
   const moveFader = useCallback((x: number | ((x: number) => number)) => {
     setFade(null)
@@ -262,37 +276,49 @@ export function App() {
       ? null
       : learning
 
-  // The walk: a step on the look on show (walk.ts), blending there; a change of look rerolls one onto the other
-  // side and fades across to it, the knobs following. None while a fade runs.
+  // The walk (walk.ts), on two clocks. A step, at its pace: a turn or a reroll of the look on show, and in a fade
+  // of both, each its own, blending there (a step asked for, the player's nudge, is that kind). A change of look,
+  // when the look has held alone for the span: a new one rerolled onto the other side, the fader fading across to
+  // it over the seconds given, the knobs following; none while a fade runs.
   const showing: Side = fader < 0.5 ? 'a' : 'b'
-  const stepWalk = () => {
+  const kept: Back = { pair, presets, fader: showing === 'a' ? 0 : 1, side }
+  const keep = () => (walked.current.back = [...walked.current.back, kept].slice(-BACK_STEPS))
+  const stepWalk = (asked?: Step) => {
     walked.current.last = performance.now()
+    const r = Math.random
+    const nextPair = { ...pair }
+    const nextPresets = { ...presets }
+    for (const on of fade ? (['a', 'b'] as const) : [showing]) {
+      const home = looks.find((l) => l.name === pair[on].name)
+      const { scene, preset } =
+        (asked ?? kindOfStep(r)) === 'reroll' && home
+          ? reroll(home, r)
+          : { scene: turn(pair[on], r), preset: presets[on] }
+      nextPair[on] = scene
+      nextPresets[on] = preset
+    }
+    if (refusal(nextPair)) return
+    keep()
+    for (const s of ['a', 'b'] as const)
+      if (nextPair[s] !== pair[s]) easeTo(lives[s], pair[s], nextPair[s], PACES[walk.pace] * GLIDE)
+    setPair(nextPair)
+    setPresets(nextPresets)
+  }
+  const changeLook = (seconds: number) => {
+    walked.current.landed = performance.now()
     if (fade) return
     const r = Math.random
-    const kept: Back = { pair, presets, fader: showing === 'a' ? 0 : 1, side }
-    const keep = () => (walked.current.back = [...walked.current.back, kept].slice(-BACK_STEPS))
-    const kind = kindOfStep(r, walk.stay)
-    const look = kind === 'change' ? another(looks, pair[showing].name, r) : undefined
-    if (look) {
-      const to = other(showing)
-      const { scene: next, preset } = reroll(look, r)
-      if (refusal({ ...pair, [to]: next })) return
-      keep()
-      Object.assign(lives[to], newLive())
-      setPair((p) => ({ ...p, [to]: next }))
-      setPresets((p) => ({ ...p, [to]: preset }))
-      if (side === showing) setSide(to)
-      setFade({ from: fader, to: to === 'a' ? 0 : 1, start: performance.now(), seconds: PACES[walk.pace] * FADE })
-      return
-    }
-    const home = looks.find((l) => l.name === pair[showing].name)
-    const { scene: next, preset } =
-      kind !== 'turn' && home ? reroll(home, r) : { scene: turn(pair[showing], r), preset: presets[showing] }
-    if (refusal({ ...pair, [showing]: next })) return
+    const look = another(looks, pair[showing].name, r)
+    if (!look) return
+    const to = other(showing)
+    const { scene: next, preset } = reroll(look, r)
+    if (refusal({ ...pair, [to]: next })) return
     keep()
-    easeTo(lives[showing], pair[showing], next, PACES[walk.pace] * GLIDE)
-    setPair((p) => ({ ...p, [showing]: next }))
-    setPresets((p) => ({ ...p, [showing]: preset }))
+    Object.assign(lives[to], newLive())
+    setPair((p) => ({ ...p, [to]: next }))
+    setPresets((p) => ({ ...p, [to]: preset }))
+    if (side === showing) setSide(to)
+    setFade({ from: fader, to: to === 'a' ? 0 : 1, start: performance.now(), seconds })
   }
   // back: both sides as the last step found them, blending back (a look it changed comes back afresh), and the
   // fader faded back to the end that was on show
@@ -311,11 +337,12 @@ export function App() {
     setSide(kept.side)
     const at = fade ? fadeAt(fade, performance.now()) : fader
     if (at < 0.5 !== kept.fader < 0.5)
-      setFade({ from: at, to: kept.fader, start: performance.now(), seconds: PACES[walk.pace] * FADE })
+      setFade({ from: at, to: kept.fader, start: performance.now(), seconds: SKIP_FADE })
   }
-  // on, it steps at once
+  // on, it steps at once, and the look on show holds its time from now
   const toggleWalk = () => {
     walked.current.last = 0
+    walked.current.landed = performance.now()
     setWalk((w) => ({ ...w, on: !w.on }))
   }
 
@@ -375,6 +402,8 @@ export function App() {
     running,
     walk,
     stepWalk,
+    changeLook,
+    fading: !!fade,
     walkBack,
     toggleWalk,
   })
@@ -393,16 +422,23 @@ export function App() {
       running,
       walk,
       stepWalk,
+      changeLook,
+      fading: !!fade,
       walkBack,
       toggleWalk,
     }
   })
-  // the walk steps at its pace while the picture runs
+  // the walk steps at its pace while the picture runs, and the look changes once it has held its time, unless
+  // the walk stays
   useEffect(() => {
     if (!walk.on) return
     const t = setInterval(() => {
-      const { running, walk, stepWalk } = now.current
-      if (running && performance.now() - walked.current.last >= PACES[walk.pace] * 1000) stepWalk()
+      const { running, walk, stepWalk, changeLook, fading } = now.current
+      if (!running) return
+      const at = performance.now()
+      if (at - walked.current.last >= PACES[walk.pace] * 1000) stepWalk()
+      const span = SPANS[walk.span]
+      if (!walk.stay && !fading && at - walked.current.landed >= span * 1000) changeLook(span)
     }, 100)
     return () => clearInterval(t)
   }, [walk.on])
@@ -413,6 +449,7 @@ export function App() {
       () => {
         setFader(fade.to)
         setFade(null)
+        walked.current.landed = performance.now()
       },
       Math.max(0, fade.start + fade.seconds * 1000 - performance.now()),
     )
@@ -559,6 +596,7 @@ export function App() {
       else if (e.key === 'l') toggleLoop()
       else if (e.key === 'w') now.current.toggleWalk()
       else if (e.key === 'n') now.current.stepWalk()
+      else if (e.key === 'c') now.current.changeLook(SKIP_FADE)
       else if (e.key === 'z') now.current.walkBack()
       else if (e.key === 't') setWalk((w) => ({ ...w, stay: !w.stay }))
       else if (e.key === '<' || e.key === '>')
@@ -640,6 +678,40 @@ export function App() {
     />
   )
 
+  if (PLAYER)
+    return (
+      <div className="app player">
+        <Picture
+          pair={pair}
+          side={side}
+          fader={fader}
+          fade={fade}
+          edge={edge}
+          bpm={bpm}
+          running={running}
+          lives={lives}
+          decks={decks}
+          lite
+          onLive={setShown}
+          onFps={setFps}
+        />
+        <Player
+          title={pair[fade ? (fade.to < 0.5 ? 'a' : 'b') : showing].name}
+          running={running}
+          pace={walk.pace}
+          changing={!!fade}
+          canBack={walked.current.back.length > 0}
+          onBack={() => now.current.walkBack()}
+          onNudge={() => now.current.stepWalk('turn')}
+          onNext={() => now.current.changeLook(SKIP_FADE)}
+          span={walk.span}
+          onSpan={() => setWalk((w) => ({ ...w, span: (w.span + 1) % SPANS.length }))}
+          onPause={() => setRunning((r) => !r)}
+          onPace={() => setWalk((w) => ({ ...w, pace: (w.pace + 1) % PACES.length }))}
+          onFullscreen={document.fullscreenEnabled ? fullscreen : undefined}
+        />
+      </div>
+    )
   return (
     <CtlContext.Provider value={ctl}>
       <div className={`app ${mode}${hidden ? ' hidden' : ''}`}>
@@ -683,7 +755,7 @@ export function App() {
           </button>
           <span
             className="seg"
-            title="the walk: every so often it turns a knob or two, rerolls the look's preset and macros, or now and then changes the look, blending there (W; N a step now, Z back)"
+            title="the walk: at its pace it turns a knob or two or rerolls the look's preset and macros, blending there, both looks in a fade; and each look holds alone for its span, then the next fades in over the span again (W; N a step now, C a new look now, Z back)"
           >
             <button className={walk.on ? 'on' : ''} onClick={() => now.current.toggleWalk()}>
               walk
@@ -703,6 +775,17 @@ export function App() {
             {PACE_NAMES.map((name, i) => (
               <option key={name} value={i}>
                 {name} ({PACES[i]}s)
+              </option>
+            ))}
+          </select>
+          <select
+            value={walk.span}
+            title="each look's span: it holds alone this long, then the fade to the next takes as long again"
+            onChange={(e) => setWalk((w) => ({ ...w, span: Number(e.target.value) }))}
+          >
+            {SPANS.map((s, i) => (
+              <option key={s} value={i}>
+                looks {span(s)}
               </option>
             ))}
           </select>
@@ -745,8 +828,8 @@ export function App() {
           )}
           <span className="dim keys">
             Tab hides · F full screen · E edit · Space pause · 1-0 looks · [ ] presets · ← → chips · ↑ ↓ knob · M MIDI
-            learn · S save · P preset · A B side · , . fader · X swap · L loop · W walk · N step · Z back · T stay ·
-            &lt; &gt; pace
+            learn · S save · P preset · A B side · , . fader · X swap · L loop · W walk · N step · C new look · Z back ·
+            T stay · &lt; &gt; pace
           </span>
         </header>
         {error && (

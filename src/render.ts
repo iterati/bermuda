@@ -4,7 +4,6 @@ import {
   allLevels,
   FINISHES,
   LINES,
-  MAX_INKS,
   MAX_LEVELS,
   MIXES,
   VARIATIONS,
@@ -20,7 +19,6 @@ const RAD = Math.PI / 180
 // '#rrggbb' as 0 to 1 channels
 export const rgbOf = (hex: string): [number, number, number] =>
   [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number]
-const luma = ([r, g, b]: number[]) => 0.2126 * r + 0.7152 * g + 0.0722 * b
 
 // A level's hash seed from its id, so its cells keep their picks wherever the level sits in the chain.
 function seedOf(id: string): number {
@@ -67,7 +65,9 @@ export function packLevels(levels: Level[], far: Toward['levels']): Float32Array
     const { affine, lattice, cell, colour, variants } = level
     at(0, level.weight.value, affine.scale.value, affine.turn.value * RAD, next ? rows.get(next)! : -1)
     at(1, affine.offset[0].value, affine.offset[1].value, lattice.e2[0].value, lattice.e2[1].value)
-    at(2, ...VARIATIONS.map((kind) => variationWeight(level, kind)))
+    const weights = VARIATIONS.map((kind) => variationWeight(level, kind))
+    at(2, ...weights.slice(0, 8))
+    at(7, ...[...weights.slice(8), 0, 0, 0, 0].slice(0, 4))
     at(4, cell.by === 'parity' ? 1 : 0, cell.turn.value * RAD, cell.phase.value * 2 * Math.PI, variants.length)
     at(
       5,
@@ -79,8 +79,8 @@ export function packLevels(levels: Level[], far: Toward['levels']): Float32Array
     const other = far[row]
     at(6, seedOf(level.id), seedOf(other?.id ?? level.id), other?.at ?? 0, 0)
     variants.forEach(({ share, shape, below }, v) => {
-      at(7 + 2 * v, share.value, shape.n, shape.m.value, shape.r.value)
-      at(8 + 2 * v, shape.round.value, shape.twist.value * RAD, below ? rows.get(below[0])! : -1, 0)
+      at(8 + 2 * v, share.value, shape.n, shape.m.value, shape.r.value)
+      at(9 + 2 * v, shape.round.value, shape.twist.value * RAD, below ? rows.get(below[0])! : -1, 0)
     })
   })
   return data
@@ -127,13 +127,13 @@ export function createRenderer(canvas: HTMLCanvasElement): Renderer {
     stops: u('uStops'),
     stopMix: u('uStopMix'),
     palette: u('uPalette'),
+    bands: u('uBands'),
     composite: u('uComposite'),
     aa: u('uAA'),
     gamma: u('uGamma'),
     finish: u('uFinish'),
-    finish2: u('uFinish2'),
+    scanlines: u('uScanlines'),
     paper: u('uPaper'),
-    inks: u('uInks'),
     toward: u('uToward'),
     towardRings: u('uTowardRings'),
     towardMix: u('uTowardMix'),
@@ -202,6 +202,7 @@ export function createRenderer(canvas: HTMLCanvasElement): Renderer {
       far.mixes.map((m) => MIXES.indexOf(m)),
     )
     gl.uniform4f(loc.palette, palette.hue.value * RAD, palette.contrast.value, palette.radius.value, live.colour)
+    gl.uniform2f(loc.bands, Math.max(1, palette.bands.value), palette.flat.value)
     gl.uniform1f(loc.composite, mixed(scene.composite === 'first', far.composite === 'first'))
     gl.uniform4f(loc.toward, LINES.indexOf(far.line), far.at, far.drift, far.colour)
     gl.uniform2f(loc.towardRings, ...far.rings)
@@ -215,13 +216,8 @@ export function createRenderer(canvas: HTMLCanvasElement): Renderer {
       f ? f.density.value : 1,
       f ? f.grain.value : 0,
     )
-    gl.uniform2f(loc.finish2, f ? f.scanlines.value : 0, f ? f.inks.length : 0)
+    gl.uniform1f(loc.scanlines, f ? f.scanlines.value : 0)
     gl.uniform3f(loc.paper, ...rgbOf(f?.paper ?? '#000000'))
-    // a dither steps from paper through its inks dark to light
-    const inks = (f?.inks ?? []).map(rgbOf)
-    if (f?.kind === 'dither') inks.sort((x, y) => luma(x) - luma(y))
-    const padded = Array.from({ length: MAX_INKS }, (_, i) => inks[i] ?? [0, 0, 0])
-    gl.uniform3fv(loc.inks, padded.flat())
     gl.drawArrays(gl.TRIANGLES, 0, 3)
   }
   return { gl, draw }

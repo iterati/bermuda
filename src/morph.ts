@@ -197,7 +197,15 @@ function padStops(stops: Stop[], count: number): Stop[] {
     const k = out.reduce((best, _, i) => (span(i) > span(best) ? i : best), 0)
     const at = out[k].at + span(k) / 2
     const [L, C, h] = paletteAt(
-      { stops: out, hue: { value: 0 }, contrast: { value: 1 }, radius: { value: 0 }, time: { value: 0 } },
+      {
+        stops: out,
+        hue: { value: 0 },
+        contrast: { value: 1 },
+        radius: { value: 0 },
+        time: { value: 0 },
+        bands: { value: 1 },
+        flat: { value: 0 },
+      },
       at,
     )
     // half of an arc round the hue wheel is always its own short way
@@ -264,10 +272,13 @@ export function morph(
       contrast: k(a.palette.contrast, b.palette.contrast),
       radius: k(a.palette.radius, b.palette.radius),
       time: k(a.palette.time, b.palette.time),
+      // a gradient blends into bands, and band counts into each other
+      bands: k(a.palette.bands, b.palette.bands),
+      flat: k(a.palette.flat, b.palette.flat),
     },
     composite: a.composite,
     // the sample count is whole: it swaps at the middle, where it shows least
-    // and so is the finish, whose inks and kind cannot blend
+    // and so is the finish, whose kind cannot blend
     post: {
       aa: x < 0.5 ? a.post.aa : b.post.aa,
       gamma: k(a.post.gamma, b.post.gamma),

@@ -105,10 +105,13 @@ export function stopsFromHex(hexes: string[]): Stop[] {
 
 const round = (v: number) => Math.round(v * 1000) / 1000
 
-// The palette at index t, as the shader's palette() works it out, for the controls' gradient bar.
+// The palette at index t, as the shader's palette() works it out, for the controls' gradient bar: in bands as far
+// as it is flat, each band the colour at its start.
 export function paletteAt(palette: Scene['palette'], t: number): Vec3 {
   const { stops } = palette
   t -= Math.floor(t)
+  const n = Math.max(1, palette.bands.value)
+  t += (Math.floor(t * n) / n - t) * palette.flat.value
   let k = stops.length - 1
   stops.forEach((s, i) => {
     if (s.at <= t) k = i

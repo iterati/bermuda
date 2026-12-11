@@ -13,7 +13,8 @@ const LOOKS = ARCHIVE
 import { morph } from './morph'
 import { advance, applyPreset, newLive, update } from './motion'
 import type { Toward } from './render'
-import type { Edge, Scene } from './scene'
+import { MAX_INKS, type Edge, type Scene } from './scene'
+import { oklchToSrgb, paletteAt } from './colour'
 
 declare global {
   interface Window {
@@ -142,10 +143,14 @@ describe('a print finish', () => {
       d.post.finish!.grain.value = 0
       d.post.finish!.scanlines.value = 0
     })
-    const { paper, inks } = plain.post.finish!
-    const allowed = [paper, ...inks].map((hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255))
     const live = newLive()
-    const px = await pixels(advance(plain, live, 7.3, 60), live.drift, live.colour)
+    const drawn = advance(plain, live, 7.3, 60)
+    // the inks: the palette's bands as drawn, each at its start
+    const n = Math.min(MAX_INKS, Math.max(1, Math.round(drawn.palette.bands.value)))
+    const inks = Array.from({ length: n }, (_, k) => oklchToSrgb(paletteAt(drawn.palette, k / n)))
+    const { paper } = plain.post.finish!
+    const allowed = [[1, 3, 5].map((i) => parseInt(paper.slice(i, i + 2), 16) / 255), ...inks]
+    const px = await pixels(drawn, live.drift, live.colour)
     const seen = new Set<number>()
     for (let i = 0; i < px.length; i += 4) {
       const at = allowed.findIndex((c) => furthest(c, px.slice(i, i + 3)) < 1e-3)

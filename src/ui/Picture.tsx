@@ -24,13 +24,18 @@ type Props = {
   onLive: (scene: Scene) => void
   onFps: (fps: number) => void // the frames drawn a second, counted over a second or more
   onDoubleClick?: () => void
+  lite?: boolean // a phone's: one sample a pixel, at most a pixel a CSS pixel
 }
 
 export function Picture(props: Props) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const { pair, bpm, lives, decks } = props
   // each side as it plays, snapped to its loop
-  const snapped = useMemo(() => ({ a: snapLoop(pair.a, bpm), b: snapLoop(pair.b, bpm) }), [pair, bpm])
+  const lite = !!props.lite
+  const snapped = useMemo(() => {
+    const play = (s: Scene) => (lite ? { ...snapLoop(s, bpm), post: { ...s.post, aa: 1 as const } } : snapLoop(s, bpm))
+    return { a: play(pair.a), b: play(pair.b) }
+  }, [pair, bpm, lite])
   const latest = useRef({ ...props, snapped })
   useEffect(() => {
     latest.current = { ...props, snapped }
@@ -39,7 +44,7 @@ export function Picture(props: Props) {
     const el = canvas.current!
     const renderer = createRenderer(el)
     const fit = new ResizeObserver(() => {
-      const scale = Math.min(window.devicePixelRatio, 1.5)
+      const scale = Math.min(window.devicePixelRatio, latest.current.lite ? 1 : 1.5)
       el.width = Math.round(el.clientWidth * scale)
       el.height = Math.round(el.clientHeight * scale)
     })

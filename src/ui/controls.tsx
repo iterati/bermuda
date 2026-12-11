@@ -7,7 +7,6 @@ import {
   FINISHES,
   hardRange,
   LINES,
-  MAX_INKS,
   MAX_STOPS,
   MAX_VARIANTS,
   MIXES,
@@ -175,7 +174,7 @@ function PostSection() {
   )
 }
 
-// a finish as it starts: the comic's four inks on newsprint
+// a finish as it starts: on newsprint, its inks the palette's bands
 const newFinish = (kind: Finish['kind']): Finish => ({
   kind,
   size: { value: 6 },
@@ -183,7 +182,6 @@ const newFinish = (kind: Finish['kind']): Finish => ({
   grain: { value: 0 },
   scanlines: { value: 0 },
   paper: '#f3ead2',
-  inks: kind === 'halftone' ? [] : ['#e03a2f', '#f2c40f', '#2a62c9', '#1a1a1a'],
 })
 
 function FinishControls() {
@@ -198,10 +196,8 @@ function FinishControls() {
         onChange={(v) =>
           edit((d) => {
             if (v === 'none') delete d.post.finish
-            else if (d.post.finish) {
-              d.post.finish.kind = v
-              if (v !== 'halftone' && !d.post.finish.inks.length) d.post.finish.inks = newFinish(v).inks
-            } else d.post.finish = newFinish(v)
+            else if (d.post.finish) d.post.finish.kind = v
+            else d.post.finish = newFinish(v)
           })
         }
       />
@@ -211,30 +207,20 @@ function FinishControls() {
           <Knob label="density" at="post.finish.density" />
           <Knob label="grain" at="post.finish.grain" />
           <Knob label="scanlines" at="post.finish.scanlines" />
-          <label className="choice" title={finish.kind === 'halftone' ? 'halftone prints its own four inks' : ''}>
-            <span>paper, inks</span>
-            <span className="pair">
-              <input
-                type="color"
-                value={finish.paper}
-                onChange={(e) => edit((d) => (d.post.finish!.paper = e.target.value))}
-              />
-              {finish.inks.map((ink, i) => (
-                <input
-                  key={i}
-                  type="color"
-                  value={ink}
-                  title="double-click to drop"
-                  onChange={(e) => edit((d) => (d.post.finish!.inks[i] = e.target.value))}
-                  onDoubleClick={() => finish.inks.length > 1 && edit((d) => d.post.finish!.inks.splice(i, 1))}
-                />
-              ))}
-              {finish.inks.length < MAX_INKS && (
-                <button className="mini" onClick={() => edit((d) => d.post.finish!.inks.push('#808080'))}>
-                  + ink
-                </button>
-              )}
-            </span>
+          <label
+            className="choice"
+            title={
+              finish.kind === 'halftone'
+                ? 'halftone prints its own four inks'
+                : "its inks are the palette's bands (Palette: bands)"
+            }
+          >
+            <span>paper</span>
+            <input
+              type="color"
+              value={finish.paper}
+              onChange={(e) => edit((d) => (d.post.finish!.paper = e.target.value))}
+            />
           </label>
         </>
       )}
@@ -275,6 +261,8 @@ function PaletteSection() {
       <Knob label="contrast" at="palette.contrast" />
       <Knob label="radius" at="palette.radius" />
       <Knob label="time" at="palette.time" />
+      <Knob label="bands" at="palette.bands" />
+      <Knob label="flat" at="palette.flat" />
       <div className="stops">
         {stops.map((s, i) => (
           <div className="stop" key={i}>

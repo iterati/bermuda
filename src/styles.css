@@ -795,3 +795,71 @@ kbd {
   opacity: 0.85;
   margin: 4px 0 6px;
 }
+
+/* the player (Player.tsx): the picture alone, a few big buttons over it that fade after a touch */
+.player {
+  height: 100dvh;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.player-over {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  padding: max(16px, env(safe-area-inset-top)) 16px max(20px, env(safe-area-inset-bottom));
+  opacity: 0;
+  transition: opacity 0.4s;
+  -webkit-tap-highlight-color: transparent;
+}
+.player-over.shown {
+  opacity: 1;
+}
+.player-over:not(.shown) button {
+  pointer-events: none;
+}
+.player-title {
+  font-size: 15px;
+  letter-spacing: 0.02em;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: var(--glass);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+.player-buttons,
+.player-extra {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+}
+.player-buttons {
+  margin-top: auto;
+  margin-bottom: 14px;
+}
+.player-over button {
+  min-width: 64px;
+  height: 64px;
+  padding: 0 14px;
+  border-radius: 32px;
+  border: 1px solid var(--edge);
+  background: var(--glass);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  font-size: 24px;
+}
+.player-extra button {
+  height: 40px;
+  min-width: 40px;
+  font-size: 14px;
+  color: var(--dim);
+}
+.player-over button:disabled {
+  opacity: 0.35;
+}
+.player-over button:active:not(:disabled) {
+  background: var(--play);
+}
