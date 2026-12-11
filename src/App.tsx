@@ -2,6 +2,8 @@
 // the picked chip's knobs, the modulators, the macros, MIDI and the bank. The controls edit one side, A or B; every
 // change is instant, and so is MIDI, which plays the side being edited and the fader.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { hear, newEar, newReacts, parseReacts, type Reacts } from './audio'
+import { listen, type Input, type Source } from './listen'
 import { LOOKS } from './looks'
 import {
   attach,
@@ -40,6 +42,7 @@ import { Chain } from './ui/Chain'
 import { CtlContext, Section, type Ctl } from './ui/controls'
 import { Fader } from './ui/Fader'
 import { KnobDetail } from './ui/KnobDetail'
+import { Listen } from './ui/Listen'
 import { Midi } from './ui/Midi'
 import { Macros, Modulators } from './ui/Motion'
 import {
@@ -81,6 +84,10 @@ const PLAYER =
 
 const STORE = 'bermuda.looks'
 const CONTROLS = 'bermuda.midi'
+const REACTS = 'bermuda.listen'
+const LATE = 2000 // ms past its time a walk on the beat waits for a kick before it steps anyway
+const HEAR_EVERY = 10 // ms between the ear's hearings
+const ON_BEAT = 0.15 // seconds after a kick that a walk on the beat takes as on it
 
 // What this browser keeps under a key, parsed: a store that fails its parse is set aside whole, so the next save
 // does not write over what did parse.
@@ -159,6 +166,60 @@ export function App() {
   const [learning, setLearning] = useState<Learning | null>(null)
   const [controls, setControls] = useState(initialControls.value)
   const [positions, setPositions] = useState<ReadonlyMap<string, number>>(new Map())
+  // listening (audio.ts, listen.ts): the ear the picture hears through, where the music comes in, and the reactions
+  const [ear] = useState(newEar)
+  const [input, setInput] = useState<Input | null>(null)
+  const [starting, setStarting] = useState(false)
+  const [reacts, setReacts] = useState(() => loadStored('listen settings', REACTS, parseReacts, newReacts()).value)
+  const saveReacts = useCallback((next: Reacts) => {
+    localStorage.setItem(REACTS, JSON.stringify(next))
+    setReacts(next)
+  }, [])
+  const startListening = useCallback(
+    (source: Source) => {
+      setStarting(true)
+      setInput(null)
+      listen(source, () => setInput(null))
+        .then(
+          (next) => {
+            Object.assign(ear, newEar())
+            setInput(next)
+          },
+          (err: Error) => setError(`listen: ${err.message}`),
+        )
+        .finally(() => setStarting(false))
+    },
+    [ear],
+  )
+  // an input let go (stopped, replaced, or the app gone) stops
+  useEffect(() => () => input?.stop(), [input])
+  // the ear hears about a hundred times a second, on its own clock, so a kick lands where it falls whatever the
+  // frame rate; it hears on while the picture is paused, so its meter does
+  useEffect(() => {
+    if (!input) return
+    let last = performance.now()
+    const t = setInterval(() => {
+      const now = performance.now()
+      input.analyser.getByteFrequencyData(input.bins)
+      hear(ear, input.bins, input.binHz, Math.min(0.1, (now - last) / 1000))
+      last = now
+    }, HEAR_EVERY)
+    return () => clearInterval(t)
+  }, [input, ear])
+  // the bpm follows the tempo heard
+  useEffect(() => {
+    if (!input || !reacts.follow) return
+    const t = setInterval(() => {
+      const heard = ear.heard.bpm
+      if (heard) setBpm((b) => (Math.abs(b - heard) >= 0.5 ? heard : b))
+    }, 1000)
+    return () => clearInterval(t)
+  }, [input, reacts.follow, ear])
+  // a hand on the bpm takes it from the music
+  const handBpm = (fn: (b: number) => number) => {
+    setBpm(fn)
+    if (reacts.follow) saveReacts({ ...reacts, follow: false })
+  }
 
   // with SysEx where the browser allows it, which the DJ2GO2's hello needs to stop its demo chase, else without
   const connect = useCallback(
@@ -354,11 +415,11 @@ export function App() {
     if ('nudge' in a) {
       const n = NUDGES[a.nudge]
       if (n.address) on((s) => nudge(s, n, a.clicks))
-      else setBpm((b) => nudgeBpm(b, a.clicks))
+      else handBpm((b) => nudgeBpm(b, a.clicks))
     } else if ('home' in a) {
       const n = NUDGES[a.home]
       if (n.address) on((s) => homeKnob(s, home(s), n))
-      else setBpm(BPM_HOME)
+      else handBpm(() => BPM_HOME)
     } else if ('look' in a) {
       const i = looks.findIndex((l) => l.name === pair[to].name)
       const n = looks.length
@@ -406,6 +467,7 @@ export function App() {
     fading: !!fade,
     walkBack,
     toggleWalk,
+    onBeat: !!input && reacts.beat,
   })
   useEffect(() => {
     now.current = {
@@ -426,22 +488,26 @@ export function App() {
       fading: !!fade,
       walkBack,
       toggleWalk,
+      onBeat: !!input && reacts.beat,
     }
   })
   // the walk steps at its pace while the picture runs, and the look changes once it has held its time, unless
-  // the walk stays
+  // the walk stays; on the beat, each waits for a kick (LATE at most)
   useEffect(() => {
     if (!walk.on) return
     const t = setInterval(() => {
-      const { running, walk, stepWalk, changeLook, fading } = now.current
+      const { running, walk, stepWalk, changeLook, fading, onBeat } = now.current
       if (!running) return
       const at = performance.now()
-      if (at - walked.current.last >= PACES[walk.pace] * 1000) stepWalk()
+      const kicked = !onBeat || ear.time - ear.lastOnset < ON_BEAT
+      const due = (since: number, seconds: number) =>
+        at - since >= seconds * 1000 && (kicked || at - since >= seconds * 1000 + LATE)
+      if (due(walked.current.last, PACES[walk.pace])) stepWalk()
       const span = SPANS[walk.span]
-      if (!walk.stay && !fading && at - walked.current.landed >= span * 1000) changeLook(span)
-    }, 100)
+      if (!walk.stay && !fading && due(walked.current.landed, span)) changeLook(span)
+    }, 50)
     return () => clearInterval(t)
-  }, [walk.on])
+  }, [walk.on, ear])
   // a fade across lands: the fader is where it took it
   useEffect(() => {
     if (!fade) return
@@ -594,6 +660,7 @@ export function App() {
       else if (e.key === 'x') swap()
       else if (e.key === 'f' || e.key === 'F') fullscreen()
       else if (e.key === 'l') toggleLoop()
+      else if (e.key === 'r') saveReacts({ ...reacts, on: !reacts.on })
       else if (e.key === 'w') now.current.toggleWalk()
       else if (e.key === 'n') now.current.stepWalk()
       else if (e.key === 'c') now.current.changeLook(SKIP_FADE)
@@ -620,6 +687,8 @@ export function App() {
     learnMidi,
     fullscreen,
     moveFader,
+    reacts,
+    saveReacts,
   ])
 
   const bank = (
@@ -666,6 +735,18 @@ export function App() {
     />
   )
 
+  const listenBlock = (
+    <Listen
+      ear={ear}
+      input={input}
+      starting={starting}
+      reacts={reacts}
+      onReacts={saveReacts}
+      onListen={startListening}
+      onStop={() => setInput(null)}
+    />
+  )
+
   const midiBlock = (
     <Midi
       connected={!!midi}
@@ -691,6 +772,9 @@ export function App() {
           running={running}
           lives={lives}
           decks={decks}
+          ear={ear}
+          input={input}
+          reacts={reacts}
           lite
           onLive={setShown}
           onFps={setFps}
@@ -709,6 +793,8 @@ export function App() {
           onPause={() => setRunning((r) => !r)}
           onPace={() => setWalk((w) => ({ ...w, pace: (w.pace + 1) % PACES.length }))}
           onFullscreen={document.fullscreenEnabled ? fullscreen : undefined}
+          listening={!!input}
+          onListen={() => (input ? setInput(null) : startListening({ kind: 'device' }))}
         />
       </div>
     )
@@ -725,6 +811,9 @@ export function App() {
           running={running}
           lives={lives}
           decks={decks}
+          ear={ear}
+          input={input}
+          reacts={reacts}
           onLive={setShown}
           onFps={setFps}
           onDoubleClick={fullscreen}
@@ -793,6 +882,15 @@ export function App() {
             <input type="checkbox" checked={walk.stay} onChange={() => setWalk((w) => ({ ...w, stay: !w.stay }))} />
             stay
           </label>
+          <button
+            className={`mini${input && reacts.on ? ' learning' : ''}`}
+            onClick={() => saveReacts({ ...reacts, on: !reacts.on })}
+            title={
+              input ? `listening to ${input.label}: react on or off (R)` : 'not listening: see Listen to bring music in'
+            }
+          >
+            ♪ {input ? (reacts.on ? 'on' : 'off') : '–'}
+          </button>
           <label className="num">
             <span>bpm</span>
             <input
@@ -800,7 +898,10 @@ export function App() {
               min={10}
               max={300}
               value={bpm}
-              onChange={(e) => e.target.valueAsNumber >= 10 && setBpm(Math.min(300, e.target.valueAsNumber))}
+              onChange={(e) => {
+                const v = e.target.valueAsNumber
+                if (v >= 10) handBpm(() => Math.min(300, v))
+              }}
             />
           </label>
           <label
@@ -829,7 +930,7 @@ export function App() {
           <span className="dim keys">
             Tab hides · F full screen · E edit · Space pause · 1-0 looks · [ ] presets · ← → chips · ↑ ↓ knob · M MIDI
             learn · S save · P preset · A B side · , . fader · X swap · L loop · W walk · N step · C new look · Z back ·
-            T stay · &lt; &gt; pace
+            T stay · &lt; &gt; pace · R react
           </span>
         </header>
         {error && (
@@ -844,6 +945,7 @@ export function App() {
               <Chain picked={pickedChip} />
             </nav>
             <aside className="panel right">
+              {listenBlock}
               <Modulators />
               <Macros />
               {midiBlock}
@@ -874,6 +976,7 @@ export function App() {
                 <Section chip={chip} />
               </div>
             ))}
+            <div className="panel">{listenBlock}</div>
             <div className="panel">
               <Modulators />
               <Macros />

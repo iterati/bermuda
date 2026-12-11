@@ -863,3 +863,72 @@ kbd {
 .player-over button:active:not(:disabled) {
   background: var(--play);
 }
+
+/* listen */
+.listen-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.listen-row select {
+  max-width: 150px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  font-size: 11px;
+}
+.listen-source {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.listen .slide {
+  display: flex;
+  margin-bottom: 2px;
+}
+.listen .slide input {
+  flex: 1;
+  width: auto;
+}
+.listen .slide b {
+  width: 30px;
+  text-align: right;
+}
+.tempo {
+  color: var(--text);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.meter {
+  display: flex;
+  gap: 4px;
+  height: 46px;
+  margin-bottom: 6px;
+}
+.meter span {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+}
+.meter i {
+  flex: 1;
+  background: rgba(127, 216, 255, 0.55);
+  border-radius: 3px;
+  transform-origin: bottom;
+  transform: scaleY(0.02);
+}
+.meter i.kick {
+  background: rgba(255, 200, 120, 0.8);
+}
+.meter b {
+  font-size: 9px;
+  font-weight: 400;
+  color: var(--dim);
+  text-align: center;
+}

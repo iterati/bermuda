@@ -20,6 +20,8 @@ type Props = {
   onPace: () => void
   onSpan: () => void
   onFullscreen?: () => void // where the browser has full screen
+  listening: boolean
+  onListen: () => void // the phone's microphone on or off, the picture moving to what it hears
 }
 
 export function Player(p: Props) {
@@ -61,6 +63,7 @@ export function Player(p: Props) {
       <div className="player-extra">
         {button(`${PACE_NAMES[p.pace]} · ${PACES[p.pace]}s`, "the walk's pace", p.onPace)}
         {button(`looks ${span(SPANS[p.span])}`, "each look's span: alone this long, then fading as long", p.onSpan)}
+        {button(p.listening ? '♪ on' : '♪', p.listening ? 'stop listening' : 'listen: move to the music', p.onListen)}
         {p.onFullscreen && button('⛶', 'full screen', p.onFullscreen)}
       </div>
     </div>

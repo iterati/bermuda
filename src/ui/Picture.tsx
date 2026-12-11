@@ -1,7 +1,9 @@
 // The picture: one canvas and the renderer, drawing every animation frame. Scenes A and B each run on their own
 // clock; between the fader's ends it draws the morph. It hands the edited side's live scene up a few times a
-// second so the knobs can show it.
+// second so the knobs can show it. While it listens, the music moves both sides (audio.ts) on top of all that.
 import { useEffect, useMemo, useRef } from 'react'
+import { driveOf, react, type Ear, type Reacts } from '../audio'
+import type { Input } from '../listen'
 import { snapLoop } from '../loop'
 import { morph } from '../morph'
 import { rateOf, type Deck } from '../deck'
@@ -21,6 +23,9 @@ type Props = {
   running: boolean
   lives: Record<Side, Live>
   decks: Record<Side, Deck> // each side's clock runs at its deck's rate
+  ear: Ear // what the music sounds like, heard from input on its own clock (App)
+  input: Input | null
+  reacts: Reacts
   onLive: (scene: Scene) => void
   onFps: (fps: number) => void // the frames drawn a second, counted over a second or more
   onDoubleClick?: () => void
@@ -64,8 +69,16 @@ export function Picture(props: Props) {
       }
       const dt = running ? Math.min(0.1, (now - last) / 1000) : 0
       last = now
-      const a = advance(snapped.a, lives.a, dt * rateOf(decks.a, dt), bpm)
-      const b = advance(snapped.b, lives.b, dt * rateOf(decks.b, dt), bpm)
+      // the picture moves to what the ear last heard, while it runs
+      const { input, ear, reacts } = latest.current
+      const heard = input ? ear.heard : undefined
+      const drive = heard ? driveOf(heard, reacts) : 1
+      const a = advance(snapped.a, lives.a, dt * rateOf(decks.a, dt) * drive, bpm)
+      const b = advance(snapped.b, lives.b, dt * rateOf(decks.b, dt) * drive, bpm)
+      if (heard && dt > 0) {
+        react(a, lives.a, heard, reacts, dt)
+        react(b, lives.b, heard, reacts, dt)
+      }
       if (fader <= 0) renderer.draw(a, lives.a)
       else if (fader >= 1) renderer.draw(b, lives.b)
       else {
