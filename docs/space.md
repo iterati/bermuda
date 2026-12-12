@@ -9,7 +9,36 @@ Bermuda's own improvements are done.
 
 ## Where it stands (2026-12-11)
 
-- Branch `space`, **not committed yet**. Run `pnpm dev`, then open `/space.html`.
+- Branch `space`, committed as `be3d829`. Run `pnpm dev`, then open `/space.html`.
+- Every space Curved Spaces ships, and which are fun, is in `docs/spaces.md`.
+- 2026-12-12: the first curved spaces are in. Keys 2, 3 and 4 pick the Poincaré dodecahedral space, the mirrored
+  dodecahedron and the Seifert–Weber space. Key 1 is the flat rhombic dodecahedral space (twist 1); the half- and
+  quarter-turn variants were dropped from the menu on 2026-12-12 (the twist code and its tests remain in
+  `lattice.ts`). The page opens on Poincaré.
+  - `src/space/curved.ts`: the geometry (4-vectors, the sphere's and the hyperboloid's form), the dodecahedral
+    room, each face's glue, and the camera as a frame that slides along geodesics. The matrices are built from the
+    dihedral angle and the twist, not copied.
+  - `src/space/curved.test.ts`: 23 tests.
+    - Every glue keeps the form.
+    - Each face's five corners land on its partner's corners.
+    - The Poincaré glues make a group of exactly 120.
+    - No copy comes nearer than the 12 neighbours. A wrong twist would fail this one.
+    - The camera comes home without the view changing.
+  - `src/space/curvedShader.ts`: the march. It moves along great circles or hyperbolic lines, applies a face's
+    glue when the ray leaves through it, and colours the edges by how many walls the ray crossed. Edges too thin
+    for a pixel are drawn a pixel wide and faint, so far hyperbolic rooms fade into haze instead of sparkling.
+  - Speed (GPU time at 1440×810 on an RTX 5070): Poincaré 4.1 ms, the mirrored dodecahedron 3.8 ms, Seifert–Weber
+    3.4 ms, the flat space 2.1 ms. These were 11.4, 8.5 and 8.4 ms before these changes:
+    - each step measures the faces once
+    - the exit from the room is worked out exactly
+    - the nearest edge comes from the three nearest faces
+    - one inverse-trig call per step
+    - on the sphere, rays stop at π
+    - automatic sharpness (`src/space/sharpness.ts`) aims each frame at 9 ms of GPU time, measured with timer
+      queries (`src/space/gpuTimer.ts`). It starts big screens on about 2 million pixels and jumps straight to
+      the right size. On a 4K TV at 200% scaling, Poincaré was taking 16 ms at 2880×1620; it now settles near
+      2200×1240. P shows the frame rate, the GPU time and the pixels drawn (`?stats` in the address does too).
+  - `?space=1` (to 4) and `&still` in the address open a space, still.
 - Files:
   - `space.html`: the page and its little bit of CSS
   - `src/space/lattice.ts`: the maths, pure and tested
@@ -30,7 +59,7 @@ Bermuda's own improvements are done.
   - Lighting is in the room's frame, so every copy is lit the same.
   - The camera is brought home whenever it leaves the room around the origin.
 - Keys:
-  - 1 / 2 / 3: the twist
+  - 1 / 2 / 3 / 4: the space
   - drag: look
   - W A S D: move
   - space / shift: up and down
@@ -67,7 +96,24 @@ Bermuda's Scene-bound motion engine is _not_ bent to fit. Unifying the two waits
 
 ## The road
 
-### 1. The look and its knobs (next)
+**The order changed on 2026-12-12: spaces first, knobs later.** Next comes the engine from `docs/spaces.md`:
+generators in, room and gluings out, and a march that crosses faces. That's step 4's method, pulled forward.
+Then the spaces, in this order:
+
+1. ~~Poincaré, the mirrored dodecahedron, Seifert–Weber~~: done first, at the user's pick (2026-12-12), with a
+   dodecahedral room built in `curved.ts`
+2. the flat stars: quarter-turn, Hantzsche–Wendt, Klein. These need flat geometry in the curved engine: affine
+   matrices and planes instead of the 4-vector form, or the flat lattice page extended.
+3. the 3-sphere and projective space (step 1.5)
+4. lens towers: a lens-shaped room, so the room shape has to come from the generators (the Dirichlet domain), not
+   be built as a dodecahedron
+5. Weeks: the same, with an irregular room
+6. the warps, as a second layer that works in any space: the torus (inside a donut) and spin. See "Two layers"
+   in `docs/spaces.md`.
+
+Steps 1–3 below (knobs, room, music) wait until there are spaces worth turning knobs in.
+
+### 1. The look and its knobs (later)
 
 - A `SpaceLook` type, with groups of knobs:
   - **space:** which space; its twist; curvature (−1 hyperbolic, 0 flat, +1 spherical); the room's size
@@ -170,8 +216,9 @@ method is needed, and it's the one the curved spaces need too.
 
 ## Open questions
 
-- Which gluing is Curved Spaces' rhombic dodecahedral space? The current twists turn about one axis only. Are
-  there gluings that turn about the room's three-fold (corner) axes?
+- ~~Which gluing is Curved Spaces' rhombic dodecahedral space?~~ Answered: it's the plain 3-torus, our twist 1
+  (`Flat/Torus Rhombic Dodecahedron.gen`). Twists 2 and 4 are our own. Still open: are there gluings that turn
+  about the room's three-fold (corner) axes?
 - How much should the copies differ: just turned, or mirrored too (spaces that can't be oriented)?
 - Can curvature be a continuous knob that runs from hyperbolic through flat to spherical? The maths allows it, but
   room shapes that tile one curvature don't tile the others, so it may only work for the room's contents and
