@@ -1,0 +1,179 @@
+# Space: the plan
+
+A page of its own, `space.html`, beside Bermuda, which it leaves untouched. You float inside a room whose
+faces are glued to each other, so looking out you see the same room again and again without end. It's the idea
+behind Jeff Weeks' Curved Spaces (geometrygames.org/CurvedSpaces). It starts with the rhombic dodecahedral space.
+
+Bermuda stays as it is. Space may become a second renderer inside Bermuda one day (step 5), but not before
+Bermuda's own improvements are done.
+
+## Where it stands (2026-12-11)
+
+- Branch `space`, **not committed yet**. Run `pnpm dev`, then open `/space.html`.
+- Files:
+  - `space.html`: the page and its little bit of CSS
+  - `src/space/lattice.ts`: the maths, pure and tested
+  - `src/space/lattice.test.ts`: 9 tests
+  - `src/space/shader.ts`: the raymarcher, in GLSL
+  - `src/space/main.ts`: the camera, keys, drag-to-look, drift and drawing
+  - `vite.config.ts`: builds both pages. This is the only shared file it touches.
+- What it does:
+  - One rhombic dodecahedron holds a spinning ring, an orange arrow pointing along +x, a spinning green cube and
+    glowing edges.
+  - Its copies sit on the face-centred cubic lattice: even coordinates whose sum is a multiple of 4.
+  - Twist 1, 2 or 4 turns each copy by v.y/2 steps of 360°/twist about y, where v is the copy's lattice point.
+  - Because that rule is a homomorphism the turn leaves alone, each twist is a genuine flat space. The tests check
+    that every copy is the same room, and that bringing the camera home changes nothing on screen.
+- How it draws:
+  - Each pixel's ray is marched through the copies. At every step the point is taken into its copy's own frame.
+  - Steps stop at the walls, so a ray never leaps over one copy's things into the next copy's.
+  - Lighting is in the room's frame, so every copy is lit the same.
+  - The camera is brought home whenever it leaves the room around the origin.
+- Keys:
+  - 1 / 2 / 3: the twist
+  - drag: look
+  - W A S D: move
+  - space / shift: up and down
+  - F: drift
+  - E: edges
+  - `[ ]`: sharpness
+  - Enter: full screen
+  - H: hide the help
+
+## The aim: control, not fidelity
+
+Not UON-style offline polish. The aim is Bermuda's level of control over a renderer of spaces that close back on
+themselves:
+
+- every quantity a knob, with a hard range, a play range, spread and glide
+- modulators on the clock, macros, presets
+- MIDI on the X-Touch Mini and the DJ2GO2
+- decks, the walk, A/B with a fader, and morphing between two looks
+- the music driving it (step 3)
+
+Glass, neon, chrome and bloom should look good, but every one of them should be something you can turn.
+
+The way there: a Space _look_ is data, like a Bermuda Scene, and the shader reads it from uniforms. Changing a
+knob should never recompile the shader, just as in Bermuda. Space gets its own look model, with Bermuda's ideas
+and Space's own types. Bermuda's pure helpers that don't depend on its Scene can be imported:
+
+- `wave`
+- the deck maths
+- the walk's fades
+- MIDI parsing
+- the ear
+
+Bermuda's Scene-bound motion engine is _not_ bent to fit. Unifying the two waits for step 6.
+
+## The road
+
+### 1. The look and its knobs (next)
+
+- A `SpaceLook` type, with groups of knobs:
+  - **space:** which space; its twist; curvature (−1 hyperbolic, 0 flat, +1 spherical); the room's size
+  - **contents:** a list of things, each with shape, place, turn, size, spin rate and material
+  - **material:** colour, glow, gloss, glass (refraction strength, a little prism split), chrome
+  - **light and air:** key light direction and colour, fog density and colour, edge glow, wall shimmer
+  - **camera:** drift speed, sway, field of view, tour on or off
+  - **colour:** a palette (reuse Bermuda's palettes as data), colour by depth (how many walls the ray crossed)
+- Knob addresses like Bermuda's (`contents[ring].spin`, `air.fog`), so modulators, macros, presets and MIDI all
+  aim at the same thing.
+- A small panel: knobs grouped as above, presets, a few starting looks.
+- The motion layer: modulators with waves, glide and macros, written for SpaceLook, with tests.
+- Morph: two looks of the _same space_ blend knob by knob (positions, colours, fog). Different spaces crossfade
+  finished frames instead.
+- MIDI: the X-Touch Mini's knobs on the current group, the fader for A/B, buttons for presets and twist.
+
+### 1.5. The 3-sphere (first curved space)
+
+The quickest way to feel a space that curves back into itself: no walls and no glue, just curvature.
+
+- Points are 4-vectors on the unit 3-sphere. A ray is a great circle, `cos(t)·p + sin(t)·d`. Distance is an
+  angle, `acos(dot(p, q))`. Motions (camera, things' turns) are 4×4 rotations.
+- Place the room's things around the sphere: a ring of them along a great circle, a cluster at the opposite
+  point, and a marker for "you".
+- What should show:
+  - with nothing in the way, the back of your own head
+  - the opposite point blown up to fill the sky
+  - things a quarter of the way round at their normal size
+- Knobs: curvature from 0 (flat) up to 1. Make it a smooth slider if the maths allows, so you can bend a flat
+  room into a sphere live. Also how far round the march goes (once, twice).
+- Tests: rays stay on the sphere, a full lap comes back to the start, and the camera's frame stays orthonormal.
+
+### 2. The room and its looks
+
+- Faint walls: a tint or shimmer where a ray crosses a face, so you feel the glue (a knob).
+- Things to put in the room:
+  - something knotted or asymmetric, so each copy's turn reads at a glance
+  - pipes along a curve (Hilbert, knots)
+  - ribbons
+  - folded fractals
+- Materials: one or two glass bounces, chrome against a simple environment, emissive neon, bloom.
+- The torus: toroidal coordinates turn the inside of a donut into a flat box that wraps two ways. Things drawn in
+  the box become:
+  - Hilbert pipes bent round the ring
+  - ribbon tunnels that twist along the tube
+  - the tube itself as a space to fly down forever
+- Speed:
+  - scale the resolution to keep the frame rate up
+  - a light mode for phones
+  - shadows and ambient occlusion as knobs, for machines that can afford them
+- Camera: curves through the faces, and a tour that flies a loop and comes back where it started.
+
+### 3. The music
+
+- Reuse Bermuda's ear (`src/audio.ts`, `src/listen.ts`) by importing it, without changing it.
+- The same reaction sliders as Bermuda (pump, flash, colour, drive, spin, breathe), aimed at Space knobs:
+  - kick: things pulse, the edges flash
+  - bass: the drift speeds up
+  - mids and highs: colour and spin
+- Breakdowns calm everything; drops change look, twist or space.
+- Keep the K kick-by-hand key, and follow the tempo.
+
+### 4. More flat spaces
+
+The lattice trick (nearest lattice point gives the copy) works only when the copies sit on a lattice. A general
+method is needed, and it's the one the curved spaces need too.
+
+- Describe a space as a room (a convex polyhedron, given by its face planes) plus, for each face, the motion that
+  carries it onto its partner.
+- March the ray inside the room. When it leaves through a face, apply that face's motion to the ray's point and
+  direction, and carry on.
+- With that method, add:
+  - the other rhombic dodecahedral gluings. First check which one Curved Spaces calls _the_ rhombic dodecahedral
+    space, and get that one exactly.
+  - the cube spaces: the 3-torus, the half-turn and quarter-turn spaces, and Hantzsche–Wendt
+  - the hexagonal prism spaces: third turn and sixth turn
+- Test every space the same way: each face's motion carries the face onto its partner, and a march through the
+  faces agrees with the lattice method where both work.
+
+### 5. Curved spaces with gluing
+
+- Spherical:
+  - the 3-sphere from step 1.5, now with rooms
+  - the Poincaré dodecahedral space: 120 dodecahedra tile the 3-sphere and the universe is one of them
+  - the octahedral and quaternionic (cube) spaces
+- Hyperbolic:
+  - Points live on the hyperboloid, rays are hyperbolic lines, and motions are Lorentz matrices.
+  - Space: the Seifert–Weber dodecahedral space.
+  - Things shrink fast with distance, so the fog and the march's step sizes need care.
+- The march stays the same: step, cross a face, apply its motion. Only "move along the ray" and "distance"
+  change with curvature. Keep the curvature in a small set of functions the shader swaps, which is also what the
+  curvature knob drives.
+
+### 6. Inside Bermuda, one day
+
+- A common drawing interface, so Picture can run either renderer.
+- The A/B fader crossfades finished frames between a Bermuda look and a Space look.
+- Unify the motion engine, so Bermuda's walk, decks, MIDI and listening drive both.
+- Only after Bermuda's own improvements, and without changing how Bermuda behaves.
+
+## Open questions
+
+- Which gluing is Curved Spaces' rhombic dodecahedral space? The current twists turn about one axis only. Are
+  there gluings that turn about the room's three-fold (corner) axes?
+- How much should the copies differ: just turned, or mirrored too (spaces that can't be oriented)?
+- Can curvature be a continuous knob that runs from hyperbolic through flat to spherical? The maths allows it, but
+  room shapes that tile one curvature don't tile the others, so it may only work for the room's contents and
+  plain spaces without gluing.
+- Phone support: how far can the light mode go?
