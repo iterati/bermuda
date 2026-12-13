@@ -94,8 +94,8 @@ vec4 screwOf(vec3 u, float along, vec3 w) {
 // the room's things (contents.ts), in room units: the flat room's size, scaled down to this room
 vec2 thingsOf(vec3 q) {
   vec2 h = contentsOf(q / uSize);
-  // the fractal is measured in the room's map, which is only nearly flat; the rest by true distances
-  return vec2(h.x * uSize * (uScene == 2 ? .85 : 1.), h.y);
+  // the fractal is measured in the room's map, which is only nearly flat: step a little short
+  return vec2(h.x * uSize * .85, h.y);
 }
 #define REACH ${REACH.toFixed(2)} // the fractal lies within this many uSizes of O
 vec3 normalOf(vec3 q) {
@@ -112,13 +112,12 @@ vec3 colourOf(float id, float walls) {
 }
 
 // the light a surface sends back towards the eye, in the room's frame
-vec3 litOf(vec3 base, float id, vec3 n, vec3 v) {
+vec3 litOf(vec3 base, vec3 n, vec3 v) {
   vec3 light = normalize(vec3(.5, .8, -.35));
   float diffuse = max(dot(n, light), 0.);
   float spec = pow(max(dot(reflect(v, n), light), 0.), 32.);
   float rim = pow(1. - max(dot(n, -v), 0.), 3.);
-  vec3 c = base * (.18 + .8 * diffuse) + spec * .6 + rim * base * .5;
-  return mix(c, shining(base, n, v), shineOf(id));
+  return base * (.18 + .8 * diffuse) + spec * .6 + rim * base * .5;
 }
 
 // ---- the room's lines, met whole ----
@@ -153,10 +152,10 @@ float alongLine(vec4 x, vec4 a, vec4 u) {
   float al = form(x, a), be = form(x, u);
   return uK > 0. ? atan(be, al) : atanh(clamp(-be / al, -.999999, .999999));
 }
-// The pillars and edges as the ray crosses this room from p heading d, len along (the space's units), coming in
-// at ray distance t0. As in the flat renderer (shader.ts): a hit is met (queued) at the tube's surface, painted
-// with its pattern; the glow is summed over the ray's stretch inside the room, here taking the distance as
-// d² + a·(s − sc)² near the closest point (a from the distance a little way on), which is all glow needs.
+// The pillars as the ray crosses this room from p heading d, len along (the space's units), coming in at ray
+// distance t0. As in the flat renderer (shader.ts): a hit is met (queued) at the tube's surface, painted with its
+// pattern; the glow is summed over the ray's stretch inside the room, here taking the distance as d² + a·(s − sc)²
+// near the closest point (a from the distance a little way on), which is all glow needs.
 // how near two segments in the room's map come (room units): the cheap first look, before any trigonometry
 float segmentsApart(vec3 p0, vec3 p1, vec3 q0, vec3 q1) {
   vec3 u = p1 - p0, v = q1 - q0, w = p0 - q0;
@@ -168,47 +167,40 @@ float segmentsApart(vec3 p0, vec3 p1, vec3 q0, vec3 q1) {
   return length(w + u * s - v * t);
 }
 void meetLines(vec4 p, vec4 d, float len, float t0, inout vec3 sum, inout float clear, inout vec3 glow) {
-  bool neon = uScene == 3;
-  if (!neon && K_EDGES < .01) return;
-  if ((neon ? neonFade(t0) : fadeOf(t0)) < .02) return; // the whole room is lost in the fog
+  if (uScene != NEON || neonFade(t0) < .02) return; // not neon, or the whole room is lost in the fog
   float T0 = uTime - uLag * t0 / uSize, F0 = uFlow - uLag * t0 / uSize * uFlowRate;
-  // the ray's stretch through the room, in the room's map; there it bends a little, and so do the edges
+  // the ray's stretch through the room, in the room's map; there it bends a little
   vec3 m0 = chartOf(p), m1 = chartOf(aheadOf(p, d, len / uSize));
   float bend = .1 * len / uSize + .05, footR = footOf(t0 + len);
+  float Rr = K_THICK, R = Rr * uSize;
+  // Far off in hyperbolic space a pixel grows to many rooms wide; a pillar that thin beside it barely shows, so
+  // it's only hit while it's at least a few percent of one
+  bool visible = 2. * Rr > .03 * footR;
   for (int i = 0; i < MAX_LINES; i++) {
     if (i >= uLines) break;
     vec4 A = uLineA[i], U = uLineU[i], L = uLineR[i];
-    bool pillar = L.z > -.5;
-    if (pillar ? !neon : K_EDGES < .01) continue;
-    float Rr = pillar ? K_THICK : K_EDGE_THICK;
-    // near enough to hit, or for its glow to show? Far off in hyperbolic space a pixel grows to many rooms wide;
-    // a line that thin beside it barely shows, so it's only looked for while it's at least a few percent of one
-    bool visible = 2. * Rr > .03 * footR;
+    // near enough to hit, or for its glow to show?
     if (segmentsApart(m0, m1, uLineMap0[i], uLineMap1[i]) > max(Rr + (visible ? footR : 0.), 6. * (Rr + .03)) + bend) continue;
-    float R = Rr * uSize;
     Pass g = passLine(p, d, A, U);
     float sc = closestOf(g);
     float dc = apartBy(gAt(g, sc));
     float scIn = clamp(sc, 0., len);
     float tc = t0 + scIn;
-    float fade = neon ? neonFade(tc) : fadeOf(tc);
+    float fade = neonFade(tc);
     if (fade < .02) continue;
-    float level = pillar ? 1. : K_EDGES;
     float foot = footOf(tc) * uSize;
     // the glow, in room units
-    float gw = R / uSize + .03, dr = dc / uSize;
+    float gw = Rr + .03, dr = dc / uSize;
     float h = .05 * uSize, dh = apartBy(gAt(g, sc + h)) / uSize;
     float a = max((dh * dh - dr * dr) / (.0025), 1e-4), ra = sqrt(a);
     float k = sqrt(gw * gw + dr * dr);
-    float most = clear * fade * level * K_GLOW * .3 * 3.1416 * gw * gw / (ra * k);
-    float rc = alongLine(aheadOf(p, d, scIn / uSize), A, U);
+    float most = clear * fade * K_GLOW * .3 * 3.1416 * gw * gw / (ra * k);
     if (most > .004) {
+      float rc = alongLine(aheadOf(p, d, scIn / uSize), A, U);
       float lenR = len / uSize, scR = sc / uSize;
       float sumG = gw * gw * (atan(ra * (lenR - scR) / k) + atan(ra * scR / k)) / (ra * k);
-      if (!pillar) sumG *= smoothstep(L.x - 4. * gw * uSize, L.x, rc) * smoothstep(L.y + 4. * gw * uSize, L.y, rc);
-      float at = clamp(rc, L.x, L.y);
-      vec3 gc = pillar ? pillarHue(at / uSize, int(L.z), T0) : edgeColour(abs(2. * (at - L.x) / (L.y - L.x) - 1.), T0);
-      glow += clear * fade * level * K_GLOW * .3 * sumG * shifted(gc, tc / uSize);
+      vec3 gc = pillarHue(clamp(rc, L.x, L.y) / uSize, int(L.z), T0);
+      glow += clear * fade * K_GLOW * .3 * sumG * shifted(gc, tc / uSize);
     }
     // the hit
     if (!visible || dc >= R + .5 * foot) continue;
@@ -221,25 +213,10 @@ void meetLines(vec4 p, vec4 d, float len, float t0, inout vec3 sum, inout float 
     foot = footOf(t) * uSize;
     float cover = clamp((R - dc) / foot + .5, 0., 1.) * min(1., 2. * R / foot);
     float facing = sqrt(max(1. - dc * dc / (R * R), 0.));
-    vec3 c;
-    if (pillar) {
-      mat2x3 e = acrossOf(U.xyz);
-      c = pillarColour(r / uSize, atan(dot(x.xyz, e[1]), dot(x.xyz, e[0])), int(L.z), R / uSize, foot / uSize, T0, F0);
-    } else c = edgeColour(abs(2. * (r - L.x) / (L.y - L.x) - 1.), T0) * K_EDGES;
+    mat2x3 e = acrossOf(U.xyz);
+    vec3 c = pillarColour(r / uSize, atan(dot(x.xyz, e[1]), dot(x.xyz, e[0])), int(L.z), Rr, foot / uSize, T0, F0);
     c = shifted(c, t / uSize) * (.6 + .5 * facing);
-    fade = neon ? neonFade(t) : fadeOf(t);
-    meet(t, cover * mix(FOG, c, fade), cover, sum, clear);
-  }
-  // the corners, where the edges meet
-  if (K_EDGES > .01) {
-    vec3 base = edgeColour(1., T0) * K_EDGES;
-    vec3 run = m1 - m0;
-    float ball = K_EDGE_THICK * 1.2;
-    if (2. * ball > .03 * footR) for (int c = 0; c < uCorners; c++) {
-      vec3 w = uCornerAt[c] - m0;
-      if (length(w - run * clamp(dot(w, run) / max(dot(run, run), 1e-9), 0., 1.)) > ball + footR + bend) continue;
-      spark(p, d, len / uSize, t0, uSize, uCorner[c], ball, base, sum, clear, glow);
-    }
+    meet(t, cover * mix(FOG, c, neonFade(t)), cover, sum, clear);
   }
 }
 
@@ -253,10 +230,9 @@ void main() {
   // what the ray has gathered so far, and how much light from further on still gets through
   vec3 sum = vec3(0);
   float clear = 1.;
-  bool inside = false; // passing through a thing it has already counted
   float t = 0., walls = 0.;
   float room = -1.;     // walls crossed when the ray came into this room
-  bool marching = true; // lava in this room is marched (near), not met whole
+  bool past = false;    // getting past a far bit of the fractal it has already drawn, thinner than a pixel
   float far = uFar;
   float pixel = 1.25 / uRes.y; // a pixel's width, as an angle
   for (int i = 0; i < STEPS; i++) {
@@ -292,7 +268,6 @@ void main() {
       if (t > far) break;
       continue;
     }
-    bool lit = uScene == 3;
     // the things, as they were when the light now arriving left them; only measured up close
     // how wide a pixel's ray has spread by t: once a far edge is thinner than that, draw it a pixel wide and
     // faint in proportion, instead of hitting and missing it from pixel to pixel
@@ -302,71 +277,52 @@ void main() {
     // what was met whole and is now reached
     reach(t, sum, clear);
     if (clear < .06) break;
-    // a new room: meet its sparks, or its far lava, whole (contents.ts, meetRoom)
+    // a new room: meet what's in it whole (meetLines; in neon, meetShapes too)
     if (walls != room) {
       room = walls;
-      marching = t < NEAR_LAVA * uSize;
-      if (uScene == 1 || (uScene == 0 && !marching)) meetRoom(p, d, exit / uSize, t, uSize, sum, clear, glow);
-      else qN = 0;
-      if (uScene == 0 && marching) gatherLava(p, d, exit / uSize, t, uSize);
+      qN = 0;
       meetLines(p, d, exit, t, sum, clear, glow);
-      if (uScene == 3) meetShapes(p, d, exit / uSize, t, uSize, sum, clear, glow);
+      if (uScene == NEON) meetShapes(p, d, exit / uSize, t, uSize, sum, clear, glow);
     }
     float r = fromO(p);
-    vec2 h = vec2(uScene == 2 ? r - REACH * uSize : 1e5, 0.);
-    // the lava in this room: only measured inside the bounding balls the ray passes through (gatherLava)
-    float jump = uScene == 0 && marching ? lavaGap(t) : 0.;
-    if (jump > 0.) h = vec2(jump + .0003 * uSize, 0.);
-    else if (uScene == 2 ? r <= (REACH + .05) * uSize : uScene == 0 && marching) {
+    vec2 h = vec2(uScene == FRACTAL ? r - REACH * uSize : 1e5, 0.);
+    if (uScene == FRACTAL && r <= (REACH + .05) * uSize) {
       atTime(uTime - uLag * t / uSize);
       h = thingsOf(mapOf(p));
     }
 
     float fade = exp(-t * uFog);
     if (uK > 0.) fade *= smoothstep(far, .7 * far, t);
-    // neon: everything in it was met whole as the ray came in (meetLines, meetShapes); stop once it has faded
-    if (lit) {
+    // neon: everything in it was met whole as the ray came in; stop once it has faded
+    if (uScene == NEON) {
       fade *= exp(-t * uFog * K_REACH / .3);
       if (clear * fade < .02) break;
     }
     float hit = max(.003 * uSize, min(foot * .5, .3 * uSize));
     // id 0 is no thing, only how far it's safe to step
     bool near = h.x < hit && h.y > .5;
-    if (inside && !near) inside = false;
-    float by;
-    if (inside) {
-      // through a thing: inside the gel, it glows and dims what's behind, crossed in strides; near a thing
-      // thinner than a pixel, just get past it
-      by = max(abs(h.x), hit * .5);
-      if (h.x < 0.) {
-        by = max(by, .08 * uSize);
-        float k = 1. - exp(-gelOf(h.y) * by / uSize);
-        sum += clear * k * mix(fog, colourOf(h.y, walls) * .7, fade);
-        clear *= 1. - k;
-        if (clear < .06) break;
-      }
-    } else if (near) {
+    if (!near) past = false;
+    float by = h.x;
+    if (near && past) by = max(abs(h.x), hit * .5);
+    else if (near) {
       vec3 base = colourOf(h.y, walls);
-      // a far thing thinner than a pixel covers only part of it
-      float cover = min(1., sizeOf(h.y) * uSize / foot);
-      float solid = solidOf(h.y) * cover;
+      // a far fractal thinner than a pixel covers only part of it, and the ray goes on past
+      float cover = min(1., .06 * uSize / foot);
       vec3 lit = base * .6;
       // shade it properly only where it will show; faint far surfaces aren't worth six more measurements
       if (clear * fade > .12) {
         vec3 q = mapOf(p);
         vec3 n = normalOf(q);
         vec3 v = normalize(d.xyz - p.xyz * (d.w / p.w)); // the ray's heading, in the room's map
-        lit = litOf(base, h.y, n, v);
-        // a gel's surface stops more of the light at a glancing angle
-        solid = mix(solidOf(h.y), 1., pow(1. - max(dot(n, -v), 0.), 3.) * .6) * cover;
+        lit = litOf(base, n, v);
       }
-      sum += clear * solid * mix(fog, lit, fade);
-      clear *= 1. - solid;
+      reach(t, sum, clear);
+      sum += clear * cover * mix(fog, lit, fade);
+      clear *= 1. - cover;
       if (clear < .06) break;
-      inside = true;
+      past = true;
       by = max(abs(h.x), hit * .5);
-    } else
-      by = h.x;
+    }
     // step no further than just out of the room
     by = max(min(by, exit + .0003 * uSize), .0004 * uSize);
     if (qN > 0) by = min(by, max(qT[0] - t, 0.) + .0002 * uSize); // stop where the next thing met whole is

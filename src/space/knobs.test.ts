@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { KNOB_GLSL, KNOBS, knobStates, PRESETS, settingOf, stepKnobs, valueOf, WANDER } from './knobs'
+import { KNOB_GLSL, knobIndex, KNOBS, knobStates, PRESETS, settingOf, stepKnobs, valueOf, WANDER } from './knobs'
 
 describe('knobs', () => {
   it('each starts where it says, and setting and value map back and forth', () => {
@@ -50,6 +50,11 @@ describe('knobs', () => {
     expect(low).toBeGreaterThanOrEqual(0)
     expect(high).toBeLessThanOrEqual(1)
     expect(away).toBeLessThanOrEqual(WANDER + 1e-9)
+    // a knob set at an end that should stay there does, and the time shift stays put
+    for (const id of ['architecture', 'lag'] as const) {
+      const i = knobIndex(id)
+      expect(s[i].now, id).toBeCloseTo(s[i].set, 9)
+    }
   })
 })
 

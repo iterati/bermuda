@@ -43,7 +43,7 @@ Bermuda's own improvements are done.
 - 2026-12-12, later: the insides. What's in the room lives in `src/space/contents.ts`, one GLSL chunk that both
   renderers include, so a scene works in every space. The first scenes (a ring, arrow and cube; an orrery) were
   dropped the same day at the user's word: organic and fractal things show the spaces off better. C switches
-  scene (`?contents=swarm` in the address):
+  scene (`?contents=fractal` in the address):
   - **lava**: seven blobs that wander and melt together (a soft minimum), as see-through gel. Its surface stops a
     little light, more at a glancing angle, and inside it glows and dims what's behind.
   - **swarm**: motes on a grid of cells, one to a cell, wobbling, in a fat ring that swirls and heaves and
@@ -185,13 +185,38 @@ Bermuda's own improvements are done.
     their distance from their middle only, which every room around an edge agrees on; balls fill the corners.
   - The fractal is a fold machine: each fold's stages (mirror x, y, z; sort; turns; box fold; ball fold) weighted
     0 to 1, built of balls, blocks or beams, so the classic fractals are points in one space. G steps through
-    presets (coral, citadel, sponge, box and ball, spires); the knobs glide, so it's a morph. Stages that are off
+    presets (coral, citadel, sponge, box and ball (since gone), spires); the knobs glide, so it's a morph. Stages that are off
     are skipped. Cost: flat 13–16 ms, curved 25–32 ms. Unfinished: the user sees black spots, most likely where the
     box and ball folds stretch space unevenly and the distance estimate breaks (overshooting, or a normal that comes
     out undefined). On hold at the user's word; neon and the spaces first.
   - User, 2026-12-13: neon and the fractal are the stars; lava and swarm no longer impress. Next: neon pillar
     shapes (thicker at the base or middle, beads, turning polygons) and more centre shapes; maybe Bermuda itself
     as the pillars' texture (drawn into a small offscreen canvas each frame, sampled with mipmaps).
+  - Lava and the swarm are gone for now, at the user's word, with everything only they used: the travellers, the
+    corner gel, the marched lava and its bounding balls, the see-through surfaces. Bermuda `bf6a067` has them all.
+    Neon is the first scene, where the page starts; C swaps to the fractal.
+  - Wandering was jumpy in neon. The worst of it: the time shift wandered, and every room further off is that
+    much further back in time, so a small drift scrubbed far rooms through seconds of their time a second. The
+    time and hue shifts now stay where they're put (a knob's `wander` share). And the patterns no longer pop: a
+    Truchet cell splits over its own stretch of the detail knob, fading in; the Kali fold's last fold counts by the
+    knob's fraction; the cells along a pillar, which follow its thickness, are two neighbouring counts mixed.
+  - Wandering also cost frames: it nudged knobs set at off a little on. Box and ball folds a little on take the
+    fractal from 11.1 to 17.3 ms (rhombic) and 17.2 to 30.0 (mirrored); edges a little on take neon from 5.7 to
+    8.6 and 18.8 to 34.8. Blocks, beams, mirrors and sort cost next to nothing. So those three stay off while the
+    rest wander (a knob's `offStays`).
+  - Then, at the user's word, the edges went entirely (interesting, but distracting in a visualizer, and dear for
+    what they give), and so did the box and ball folds (the dearest stages, and the likely black spots). The
+    geometry that finds the edges (`segmentsOf`, `linesOf`) stays, tested, for another day; only the pillars go to
+    the shader.
+  - The building: a second form of the fractal, a Menger sponge loosened into architecture (`archOf`). A block, or
+    four tiers stepped in as they rise (setbacks), has tunnels carved through it three to a cell, each cell split in
+    three again a level down. Knobs: which ways the tunnels run (through the sides: windows; down: shafts), how
+    wide (windows), squashed up and down (storeys), how many levels (the last opening by the knob's fraction), and
+    each level shifted and turned against the last, drifting with the folds' drift. The architecture knob morphs
+    the folds into it; at either end only one is worked out, and it stays at its end while wandering
+    (`endsStay`). Presets: menger, tower, ziggurat, arcology, hive, beside the folds' coral, citadel, sponge and
+    spires; G walks them all, so it morphs folds into buildings and back.
+  - The live alpha on iterati.github.io (bermuda/space.html) is refreshed with every push.
 - Files:
   - `space.html`: the page and its little bit of CSS
   - `src/space/lattice.ts`: the maths, pure and tested

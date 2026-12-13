@@ -3,7 +3,7 @@
 //   flat: the rhombic dodecahedral and truncated octahedral spaces, and the turn spaces (flat.ts, shader.ts)
 //   curved: the Poincaré dodecahedral space, the mirrored dodecahedron and the Seifert–Weber space
 //     (curved.ts, curvedShader.ts)
-import { BLOBS_PER_AXIS, flatFurnish, furnish, LAP, MOTES_PER_AXIS, PERIOD, SCENES, type Furnishing } from './contents'
+import { flatFurnish, furnish, LAP, PERIOD, SCENES, type Furnishing } from './contents'
 import * as curved from './curved'
 import { CURVED_FRAGMENT, MAX_FACES } from './curvedShader'
 import {
@@ -135,23 +135,17 @@ const state = {
   // repeat what's seen
   laps: Math.min(2, Math.max(1, Number(params.get('laps') ?? 2) || 2)),
   // the knobs (knobs.ts): where each is set and where it has glided to; V lets them wander on their own
-  knobs: edgesAtStart(knobStates()),
+  knobs: knobsAtStart(knobStates()),
   wander: params.get('wander') !== null,
-  // the scene's clocks, in seconds: they run at the speed knob, so turning it changes the pace, never the place;
-  // the swarm's twirl runs at speed times its twirl knob
+  // the scene's clocks, in seconds: they run at the speed knob, so turning it changes the pace, never the place
   clock: 0,
-  twirl: 0,
   flow: 0, // the neon patterns' clock: seconds at their flow, so turning the flow knob never jumps them
   stats: params.get('stats') !== null, // P: frames a second, GPU time and pixels drawn
   shown: true,
 }
 
-// ?edges in the address starts with the edges knob up, and &k.<knob>=value starts that knob there
-function edgesAtStart(ks: ReturnType<typeof knobStates>) {
-  if (params.get('edges') !== null) {
-    const i = knobIndex('edges')
-    ks[i].set = ks[i].now = settingOf(KNOBS[i], 1)
-  }
+// &k.<knob>=value in the address starts that knob there
+function knobsAtStart(ks: ReturnType<typeof knobStates>) {
   for (const [key, value] of params) {
     const i = key.startsWith('k.') ? KNOBS.findIndex((k) => k.id === key.slice(2)) : -1
     if (i >= 0 && Number.isFinite(Number(value))) ks[i].set = ks[i].now = settingOf(KNOBS[i], Number(value))
@@ -221,7 +215,7 @@ function buildKnobs() {
   knobPanel.replaceChildren()
   sliders.clear()
   const title = document.createElement('b')
-  title.textContent = SCENES[state.scene].id === 'lava' ? 'knobs (none of its own for lava)' : 'knobs'
+  title.textContent = 'knobs'
   knobPanel.append(title)
   for (const { k, i } of shownKnobs()) {
     const row = document.createElement('label')
@@ -267,12 +261,7 @@ addEventListener('keydown', (e) => {
   else if (k === 'v') state.wander = !state.wander
   else if (k === 'r') resetKnobs()
   else if (k === 'g') nextPresetOfScene()
-  else if (k === 'e') {
-    // the edges knob: down to nothing, or up to full
-    const i = knobIndex('edges')
-    state.knobs[i].set = state.knobs[i].set > 0.01 ? 0 : settingOf(KNOBS[i], 1)
-    showKnobs()
-  } else if (k === 'o') state.hideHere = !state.hideHere
+  else if (k === 'o') state.hideHere = !state.hideHere
   else if (k === 'f') state.fly = !state.fly
   else if (k === 'h') state.shown = !state.shown
   else if (k === 'p') state.stats = !state.stats
@@ -319,7 +308,7 @@ function show() {
     }<br>
     T time shift: ${lag() > 1e-4 ? `${share(lag())} of the ${PERIOD} s cycle a room (${(lag() * PERIOD).toFixed(2)} s)` : 'off'} · U hue shift: ${hueShift() > 1e-4 ? `${share(hueShift())} turn a room` : 'off'}${state.choice.space?.k === 1 ? ` · L passes round the sphere: ${state.laps}` : ''}<br>
     drag to look · W A S D to move · space / shift up and down · F ${state.fly ? 'stop drifting' : 'drift'}<br>
-    E edges ${knob('edges') > 0.01 ? 'off' : 'on'} · O ${state.hideHere ? 'fill the room you’re in' : 'empty the room you’re in'} · [ ] sharpness (${state.scale}${drawn()}) · P speed · Enter full screen · H hide this<br>
+    O ${state.hideHere ? 'fill the room you’re in' : 'empty the room you’re in'} · [ ] sharpness (${state.scale}${drawn()}) · P speed · Enter full screen · H hide this<br>
     knobs, right: V ${state.wander ? 'hold them still' : 'let them wander'} · R reset this scene's${stats()}`
 }
 // the sharpness drawn, when it's below the setting
@@ -387,7 +376,7 @@ function moveCurved(s: curved.Space, dt: number, t: number) {
 }
 
 // what's in the room: the same uniforms in both programs. The shader works out where everything is, at each
-// point's own time. The room's axes and corners tell it where things cross the walls.
+// point's own time. The room's axes tell it where the pillars cross the walls.
 function drawContents(u: (name: string) => WebGLUniformLocation | null, room: Furnishing) {
   gl!.uniform1i(u('uScene'), state.scene)
   gl!.uniform1f(u('uHideHere'), state.hideHere ? 1 : 0)
@@ -396,33 +385,23 @@ function drawContents(u: (name: string) => WebGLUniformLocation | null, room: Fu
   gl!.uniform1f(u('uLag'), (lag() * PERIOD) / LAP)
   gl!.uniform1f(u('uHue'), hueShift() / LAP)
   gl!.uniform1fv(u('uKnob'), knobValues(state.knobs))
-  gl!.uniform1f(u('uTwirl'), wrap(state.twirl))
   gl!.uniform1f(u('uFlow'), wrap(state.flow))
   gl!.uniform1f(u('uFlowRate'), knob('speed') * knob('flow'))
-  const id = SCENES[state.scene].id
-  const each = id === 'swarm' ? MOTES_PER_AXIS : id === 'neon' ? 1 : BLOBS_PER_AXIS // neon: one ring of rails an axis
-  gl!.uniform1i(u('uTravellers'), room.axes.length * each)
-  gl!.uniform1fv(u('uWidth'), room.widths)
   gl!.uniform4fv(
     u('uAxis'),
     room.axes.flatMap((a, i) => [...a, room.halves[i]]),
   )
   gl!.uniform1fv(u('uScrew'), room.screws)
   gl!.uniform1f(u('uMirror'), room.mirrored ? 1 : 0)
-  gl!.uniform4fv(u('uCorner'), room.corners.flat())
-  gl!.uniform1i(u('uCorners'), room.corners.length)
-  gl!.uniform3fv(u('uCornerAt'), room.cornersAt.flat())
-  gl!.uniform1f(u('uCornerSize'), room.cornerSize)
-  gl!.uniform1f(u('uCornerFrom'), room.cornerFrom)
 }
 const flatFurnishings = new Map<FlatRoom, Furnishing>()
 const flatFurnished = (r: FlatRoom) => flatFurnishings.get(r) ?? flatFurnishings.set(r, flatFurnish(r)).get(r)!
-// the flat room's lines (pillars and edges), as the shader's two arrays
+// the flat room's pillars, as the shader's two arrays (segmentsOf has the edges too, unused for now)
 const flatLines = new Map<FlatRoom, { a: number[]; b: number[]; n: number }>()
 function linesOf(r: FlatRoom) {
   let lines = flatLines.get(r)
   if (!lines) {
-    const segs = segmentsOf(r)
+    const segs = segmentsOf(r).filter((s) => s.axis >= 0)
     lines = {
       a: segs.flatMap((s) => [...s.a, s.axis]),
       b: segs.flatMap((s) => [...s.w, s.len]),
@@ -499,7 +478,7 @@ function drawCurved(s: curved.Space) {
   drawContents(u, furnishingOf(s))
 }
 
-// the curved room's lines (pillars and edges), as the shader's three arrays
+// the curved room's pillars, as the shader's arrays (linesOf has the edges too, unused for now)
 const curvedLines = new Map<
   curved.Space,
   { a: number[]; u: number[]; r: number[]; map0: number[]; map1: number[]; n: number }
@@ -507,7 +486,7 @@ const curvedLines = new Map<
 function curvedLinesOf(sp: curved.Space) {
   let lines = curvedLines.get(sp)
   if (!lines) {
-    const ls = curved.linesOf(sp)
+    const ls = curved.linesOf(sp).filter((l) => l.axis >= 0)
     // a point of the line, in the room's map (room units: the direction from O, at the true distance)
     const size = sp.inradius / Math.SQRT2
     const mapAt = (l: curved.Line, t: number) => {
@@ -532,7 +511,7 @@ function curvedLinesOf(sp: curved.Space) {
 const timer = gpuTimer(gl)
 let last = performance.now()
 // ---- the bench (bench.ts) ----
-// &scenes=neon,swarm benches only those scenes
+// &scenes=neon,fractal benches only those scenes
 const benchScenes = params.get('scenes')?.split(',')
 const benchSpaces = params.get('spaces')?.split(',') // &spaces=3,4,5 benches only those spaces
 const BENCH_RUNS = benchRuns(
@@ -548,8 +527,8 @@ function startRun(r: BenchRun) {
   state.scene = r.scene
   state.cam = startCam()
   restart()
-  state.knobs = edgesAtStart(knobStates())
-  Object.assign(state, { fly: false, hideHere: false, wander: false, clock: 0, twirl: 0, flow: 0 })
+  state.knobs = knobsAtStart(knobStates())
+  Object.assign(state, { fly: false, hideHere: false, wander: false, clock: 0, flow: 0 })
   buildKnobs()
   show()
 }
@@ -603,7 +582,6 @@ requestAnimationFrame(function tick(now) {
   const t = now / 1000
   stepKnobs(state.knobs, dt, t, state.wander)
   state.clock += dt * knob('speed')
-  state.twirl += dt * knob('speed') * knob('twirl')
   state.flow += dt * knob('speed') * knob('flow')
   if (state.wander || ++knobFrames % 10 === 0) showKnobs()
   // steer the sharpness by the GPU's own time where it's known, else by the time between frames

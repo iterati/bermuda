@@ -1,5 +1,5 @@
 import { KNOB_GLSL } from './knobs'
-import { C, S, ICOSAHEDRON, O, cornersOf, distance, type K, type Space, type Vec4 } from './curved'
+import { ICOSAHEDRON, type Space } from './curved'
 import { RHOMBIC, type FlatRoom } from './flat'
 
 // What's in the room: the same in every space and in every copy of the room. Both renderers (shader.ts, flat;
@@ -8,16 +8,9 @@ import { RHOMBIC, type FlatRoom } from './flat'
 // Everything is measured in room units, where the room's inradius is √2 (the flat rhombic dodecahedron's; the
 // curved shader scales its rooms to match).
 //
-// Things that cross walls. Every room's faces come in opposite pairs, and the line through a pair's centres runs
-// on into the next room, and the next: one of the room's six axes. Every glue in these spaces is a slide along
-// such an axis, turned about it (by that axis's `screw`) or mirrored across the wall. So a thing that travels along an axis,
-// placed by that same slide and turn, comes out of one wall exactly where the glue says it goes in at the other.
-// While it's within its own size of a wall, the room draws it twice: its own copy, and the copy the glue carries
-// in from the far side. Each one stays far enough from every other face that no third copy is ever needed
-// (contents.test.ts checks it in every space).
-//
-// The room's corners are corners of the whole tiling, shared by every room that meets there. Gel measured by the
-// true distance to the room's own corners therefore matches up in every room around a corner, whatever the glues do.
+// The room's axes: every room's faces come in opposite pairs, and the line through a pair's centres runs on into
+// the next room, and the next. Every glue in these spaces is a slide along such an axis, turned about it (by that
+// axis's \`screw\`) or mirrored across the wall, so a pillar down an axis runs on unbroken from room to room.
 //
 // Every scene is a function of time, worked out in the shader. The renderer calls atTime with the scene's time
 // at the point it's asking about, before calling contentsOf: uTime less uLag seconds for every room unit
@@ -25,14 +18,13 @@ import { RHOMBIC, type FlatRoom } from './flat'
 // ray that goes round the sphere and back through here sees the room as it was, not as it is.
 export type Vec3 = [number, number, number]
 
+// the first is where the page starts (lava and the swarm were here until 2026-12-13: bermuda bf6a067 has them)
 export const SCENES = [
-  { id: 'lava', name: 'lava: gel that streams through the walls, and breathes in the corners' },
-  { id: 'swarm', name: 'swarm: sparks streaming through the walls, turned by each wall as they pass' },
-  { id: 'fractal', name: 'fractal: folds of itself, slowly changing' },
   {
     id: 'neon',
-    name: 'neon: pillars from room to room with light streaming down them, the edges lit, shapes turning and changing at the centre',
+    name: 'neon: pillars from room to room with light streaming down them, shapes turning and changing at the centre',
   },
+  { id: 'fractal', name: 'fractal: folds of itself, or a building carved like a Menger sponge, slowly changing' },
 ] as const
 export type SceneId = (typeof SCENES)[number]['id']
 
@@ -43,70 +35,12 @@ export const REACH = 1.25
 export const HALF = Math.SQRT2
 export const LAP = 2 * HALF
 
-// a fixed scatter of numbers in [0, 1), the same every time
-const rand = (i: number, salt: number) => {
-  const x = Math.sin(i * 12.9898 + salt * 78.233) * 43758.5453
-  return x - Math.floor(x)
-}
-
-// Everything repeats every PERIOD seconds: each traveller goes a whole, even number of rooms along its axis and a
-// whole number of times round it (net of the turns the glues give it) in that time, and everything else beats a
-// whole number of times. So the time shift (T) can be a fraction of the cycle.
+// Everything repeats every PERIOD seconds: the pulses, the patterns' flow and the shapes all beat a whole number of
+// times in it. So the time shift can be a fraction of the cycle.
 export const PERIOD = 80
-const TAU = 2 * Math.PI
 
-// A traveller: on axis `axis`, `offset` from it, at angle `turn` about it and `at` along it at time 0. Each cycle it
-// goes `laps` rooms along (even, so it's back where it started even between mirrors) and `turns` times round.
-// Its size, and its colour (`tint`, 0 to 1).
-export type Traveller = {
-  axis: number
-  offset: number
-  turn: number
-  at: number
-  laps: number
-  turns: number
-  size: number
-  tint: number
-}
-
-// the swarm's sparks: sparse, so you can see a long way between them
-export const MOTES_PER_AXIS = 4
-export const MOTE = 0.04 // the biggest spark's radius
-export const MOTE_OFFSET = 0.6 // the furthest a spark's path runs from its axis
-// a spark is drawn only while it is at least a pixel across, so with its soft edge it never reaches further than this
-export const MOTE_FAR = 0.15
-// the most axes a room has (the truncated octahedron's seven); a room with fewer uses the first travellers
+// the most axes a room has (the truncated octahedron's seven)
 export const MAX_AXES = 7
-export const MOTES: Traveller[] = Array.from({ length: MAX_AXES * MOTES_PER_AXIS }, (_, i) => ({
-  axis: Math.floor(i / MOTES_PER_AXIS),
-  offset: 0.08 + (MOTE_OFFSET - 0.08) * rand(i, 1),
-  turn: 2 * Math.PI * rand(i, 2),
-  at: LAP * rand(i, 3),
-  laps: (rand(i, 4) < 0.5 ? -1 : 1) * 2 * (2 + Math.floor(4 * rand(i, 5))),
-  turns: Math.floor(11 * rand(i, 6)) - 5,
-  size: MOTE * (0.55 + 0.45 * rand(i, 7)),
-  tint: rand(i, 8),
-}))
-
-// the lava: two blobs to an axis, slow, melting together wherever they meet (most often near the centre)
-export const BLOB_OFFSET = 0.25
-export const MELT = 0.3
-export const BLOBS_PER_AXIS = 2
-export const BLOBS: Traveller[] = Array.from({ length: MAX_AXES * BLOBS_PER_AXIS }, (_, i) => ({
-  axis: i >> 1,
-  offset: i & 1 ? 0.12 + 0.13 * rand(i, 11) : 0.04 * rand(i, 11),
-  turn: 2 * Math.PI * rand(i, 12),
-  at: LAP * rand(i, 13),
-  laps: (rand(i, 14) < 0.5 ? -1 : 1) * 2 * (1 + Math.floor(2 * rand(i, 15))),
-  turns: Math.floor(5 * rand(i, 16)) - 2,
-  size: 0.17 + 0.08 * rand(i, 17),
-  tint: rand(i, 18),
-}))
-export const BLOB_SIZE = Math.max(...BLOBS.map((b) => b.size))
-// the gel in the corners: its size, as a share of the room's edge, breathes by BREATHE either way
-export const CORNER_SHARE = 0.2
-export const MAX_CORNERS = 24
-export const BREATHE = 0.3
 
 // the fractal: shrunk by FRACTAL_SCALE, it stays inside FRACTAL_EDGE. Unshrunk, each fold pushes out by
 // (1, .55, .3) and doubles, so it never gets further out than that push's length.
@@ -119,129 +53,34 @@ const unit = (v: Vec3): Vec3 => {
   return v.map((x) => x / l) as Vec3
 }
 
-// What the shader needs to know about the room: its axes, how its glues turn, and its corners.
+// What the shader needs to know about the room: its axes, and how its glues turn.
 export type Furnishing = {
   axes: Vec3[] // unit directions in the room's frame, one per pair of opposite faces
   halves: number[] // how far out each axis's faces are, in room units
-  widths: number[] // how far out from each axis its travellers may go, as a share of their own offsets
   screws: number[] // how far each axis's glue turns what goes one room along it
   mirrored: boolean
-  corners: Vec4[] // as points of the space (flat: x, y, z, 1)
-  cornersAt: Vec3[] // and in the room's map, in room units
-  cornerSize: number // in room units
-  cornerFrom: number // how far the nearest corner is from the centre, in room units
 }
-// A flat room: its axes are its pairs of faces, and its glues slide straight across, some with a turn. Along an axis u reaching h
-// out, a thing r across, c from the axis, stays clear of another face (n, d) while d − h·|u·n| − c·|n across u| ≥ r;
-// where that leaves too little room (the truncated octahedron's squares), the axis's travellers keep closer in.
+// A flat room: its axes are its pairs of faces, and its glues slide straight across, some with a turn.
 export function flatFurnish(room: FlatRoom): Furnishing {
   const axes = room.faces.filter((_, i) => i % 2 === 0)
-  const widest = (u: Vec3, h: number, r: number) =>
-    Math.min(
-      ...room.faces
-        .map((g) => [g.dist, Math.abs(u[0] * g.normal[0] + u[1] * g.normal[1] + u[2] * g.normal[2])])
-        .filter(([, along]) => along < 0.99)
-        .map(([d, along]) => (d - h * along - r) / Math.sqrt(1 - along * along)),
-    )
   return {
     axes: axes.map((f) => f.normal),
     halves: axes.map((f) => f.dist),
-    widths: axes.map((f) =>
-      Math.min(
-        1,
-        widest(f.normal, f.dist, MOTE_FAR + 0.02) / MOTE_OFFSET,
-        widest(f.normal, f.dist, BLOB_SIZE + MELT / 4 + 0.01) / BLOB_OFFSET,
-      ),
-    ),
     screws: axes.map((f) => f.screw),
     mirrored: false,
-    corners: room.corners.map((c) => [...c, 1] as Vec4),
-    cornersAt: room.corners,
-    cornerSize: CORNER_SHARE * room.edge,
-    cornerFrom: Math.min(...room.corners.map((c) => Math.hypot(...c))),
   }
 }
 export const FLAT_ROOM = flatFurnish(RHOMBIC)
 export function furnish(space: Space): Furnishing {
-  const size = space.inradius / Math.SQRT2
-  // projective space's room is a ball, with no corners
-  const corners = space.id === 'projective' ? [] : cornersOf(space.inradius, space.k).map((c) => c.at)
-  let edge = Infinity
-  for (const a of corners) for (const b of corners) if (a !== b) edge = Math.min(edge, distance(a, b, space.k))
   return {
-    // one from each opposite pair of faces
     // one from each opposite pair of faces (in projective space, whose one wall faces every way, the same six)
     axes: ICOSAHEDRON.filter(
       (u, i) => ICOSAHEDRON.findIndex((v) => u[0] + v[0] === 0 && u[1] + v[1] === 0 && u[2] + v[2] === 0) > i,
     ),
     halves: [0, 1, 2, 3, 4, 5].map(() => HALF),
-    widths: [0, 1, 2, 3, 4, 5].map(() => 1),
     screws: [0, 1, 2, 3, 4, 5].map(() => space.screw),
     mirrored: space.mirrored,
-    corners,
-    cornerSize: corners.length ? (CORNER_SHARE * edge) / size : 0,
-    cornerFrom: corners.length ? Math.min(...corners.map((c) => distance(c, O, space.k))) / size : 1e5,
-    // the room's map: the direction from O, at the true distance
-    cornersAt: corners.map((c) => {
-      const r = distance(c, O, space.k) / size
-      const l = Math.hypot(c[0], c[1], c[2])
-      return [c[0], c[1], c[2]].map((x) => (x / l) * r) as Vec3
-    }),
   }
-}
-
-// Where traveller t is along its axis and how far round, at time `time`, before it's brought into the room: its
-// speed is laps rooms a cycle, and its spin makes up the turns the glues take off on the way, plus whole turns of its
-// own. The shader does the same (travellerAt).
-export const travellerAt = (t: Traveller, time: number, screw: number, half = HALF): [number, number] => [
-  t.at + ((t.laps * 2 * half) / PERIOD) * time,
-  t.turn + ((TAU * t.turns + t.laps * screw) / PERIOD) * time,
-]
-
-// Where a traveller is, in the room: `at` along axis u and `turn` round it, `offset` out. Returns its own copy,
-// and the copy through the wall it's within `reach` of, if any, each as (along, turn). The shader does the same.
-export function copiesOf(at: number, turn: number, screw: number, mirrored: boolean, reach: number, half = HALF) {
-  const lap = 2 * half
-  const out: [number, number][] = []
-  if (mirrored) {
-    // back and forth between the two mirrors, and its reflection in the nearer one
-    const b = (((at + half) % (2 * lap)) + 2 * lap) % (2 * lap)
-    const a = b < lap ? b - half : 2 * lap - half - b
-    out.push([a, turn])
-    if (a > half - reach) out.push([lap - a, turn])
-    else if (a < reach - half) out.push([-lap - a, turn])
-  } else {
-    // round to this room's stretch of the axis, undoing a slide and a turn for each room passed
-    const j = Math.floor(at / lap + 0.5)
-    const a = at - j * lap
-    const t = turn - j * screw
-    out.push([a, t])
-    if (a > half - reach) out.push([a - lap, t - screw])
-    else if (a < reach - half) out.push([a + lap, t + screw])
-  }
-  return out
-}
-
-// a frame across the axis u: e1, e2 and u right-handed (the shader makes the same)
-export function across(u: Vec3): [Vec3, Vec3] {
-  const other: Vec3 = Math.abs(u[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]
-  const e1 = unit([
-    u[1] * other[2] - u[2] * other[1],
-    u[2] * other[0] - u[0] * other[2],
-    u[0] * other[1] - u[1] * other[0],
-  ])
-  const e2: Vec3 = [u[1] * e1[2] - u[2] * e1[1], u[2] * e1[0] - u[0] * e1[2], u[0] * e1[1] - u[1] * e1[0]]
-  return [e1, e2]
-}
-
-// The point `along` room units along axis u, and w out from it (w across u), in a space of curvature k whose room
-// units are `size` long: slide along u from O, then out along w. Flat (k = 0): u·along + w.
-export function pointOf(u: Vec3, along: number, w: Vec3, size: number, k: K | 0): Vec4 {
-  if (k === 0) return [u[0] * along + w[0], u[1] * along + w[1], u[2] * along + w[2], 1]
-  const h = Math.hypot(...w) * size
-  const a = along * size
-  const sh = h > 1e-12 ? S(h, k) / (h / size) : size
-  return [0, 1, 2].map((i) => w[i] * sh + u[i] * S(a, k) * C(h, k)).concat(C(a, k) * C(h, k)) as Vec4
 }
 
 // The neon's shapes at the centre, as their edges: octahedron, rhombic dodecahedron, icosahedron, dodecahedron,
@@ -281,37 +120,26 @@ export const SHAPE_EDGES: [Vec3, Vec3][][] = SOLIDS.map(({ vertices, normal }) =
 })
 
 const glsl = (x: number) => (Number.isInteger(x) ? `${x}.` : `${x}`)
-const vec4s = (xs: number[][]) => xs.map((x) => `vec4(${x.map(glsl).join(', ')})`).join(', ')
-// a traveller's numbers, as two vec4s: (offset, turn, at, laps) and (turns, size, tint, axis)
-const packA = (ts: Traveller[]) => vec4s(ts.map((t) => [t.offset, t.turn, t.at, t.laps]))
-const packB = (ts: Traveller[]) => vec4s(ts.map((t) => [t.turns, t.size, t.tint, t.axis]))
 
 // The shader's half. Each renderer defines the geometry it asks for (liftOf, gapOf, apartOf, screwOf). Ids, for
-// the colour: 0 nothing (only a safe step), 4 the room's edges (drawn by each renderer), 8–8.99 lava (the fraction
-// is its heat), 10–10.99 the gel in the corners, 20–20.99 sparks (the fraction is the hue), 30–30.99 the fractal
-// (how deep it folded).
+// the colour: 0 nothing (only a safe step), 30–30.99 the fractal (how deep it folded).
+const sceneIndex = (id: SceneId) => SCENES.findIndex((s) => s.id === id)
 export const CONTENTS_GLSL = `
 ${KNOB_GLSL}
 uniform int uScene;
-uniform float uTwirl; // the swarm's twirl clock, seconds: turned by its knob, so a turn of the knob never jumps
+#define NEON ${sceneIndex('neon')}
+#define FRACTAL ${sceneIndex('fractal')}
 uniform float uFlow, uFlowRate; // the neon patterns' clock, seconds at their flow (rooms a cycle), and its rate now
 uniform float uHideHere; // 1: the room the eye is in is left empty, so only its copies show
 uniform float uLag;        // seconds of delay for every room unit a ray has come
-uniform float uWidth[${MAX_AXES}]; // how far out each axis's travellers may go, as a share of their offsets
 uniform vec4 uAxis[${MAX_AXES}];     // the lines through opposite faces' centres, in the room's frame, and how far out their faces are
 uniform float uScrew[${MAX_AXES}]; // how far each axis's glue turns what goes one room along it
 uniform float uMirror;     // 1: every wall a mirror
-uniform vec4 uCorner[${MAX_CORNERS}];  // the room's corners, as points of the space
-uniform vec3 uCornerAt[${MAX_CORNERS}]; // and in the room's map, in room units
-uniform int uCorners;
-uniform float uCornerSize; // the corner gel's size, in room units
-uniform int uTravellers;    // how many travellers the scene has (MOTES or BLOBS); a uniform, so the loops stay loops
-uniform float uCornerFrom; // how far the nearest corner is from the centre, in room units
 float gT;                  // the scene's time at the point being asked about; set by atTime
 float gFoot;               // how wide a pixel is there, in room units; set by the renderer
 float gAway;               // how far the ray has come, in room units; set by the renderer
-uniform float uHue;
-uniform float uLevel; // the drawn picture's pixels per screen pixel (it's stretched to the screen)        // how far round the colour wheel things turn, per room unit away
+uniform float uHue; // how far round the colour wheel things turn, per room unit away
+uniform float uLevel; // the drawn picture's pixels per screen pixel (it's stretched to the screen)
 
 // the geometry, from the renderer: a point of the room (room units) as a point of the space; how far apart two
 // points are, as a number that grows with the distance, and that number as the distance in room units; and
@@ -324,75 +152,27 @@ vec4 screwOf(vec3 u, float along, vec3 w);
 #define PERIOD ${glsl(PERIOD)}
 #define TAU 6.28318531
 #define BEAT (TAU / PERIOD) // once a cycle, in radians a second
-const vec4 MOTE_A[${MOTES.length}] = vec4[](${packA(MOTES)});
-const vec4 MOTE_B[${MOTES.length}] = vec4[](${packB(MOTES)});
-const vec4 BLOB_A[${BLOBS.length}] = vec4[](${packA(BLOBS)});
-const vec4 BLOB_B[${BLOBS.length}] = vec4[](${packB(BLOBS)});
-
-// a soft minimum, so blobs melt together where they meet; their heats mix where they melt
-void melt(inout float d, inout float heat, float e, float eHeat, float k) {
-  float h = clamp(.5 + .5 * (e - d) / k, 0., 1.);
-  d = mix(e, d, h) - k * h * (1. - h);
-  heat = mix(eHeat, heat, h);
-}
 mat2 turn2(float a) { float c = cos(a), s = sin(a); return mat2(c, s, -s, c); }
 
-// how far q is from axis u (in the room's map: only good enough to skip an axis's travellers)
-float offAxis(vec3 q, vec3 u) { return length(q - u * dot(q, u)); }
-
-// Where along its axis a traveller is in this room, and how far round: (along, turn) for its own copy and, while
-// it's within reach of a wall, for the copy the wall's glue carries in from the far side (along is 1e5 when
-// there's none). contents.ts, copiesOf, does the same. Cheap: no trigonometry, so far travellers can be skipped
-// before they're placed.
-vec4 alongOf(float at, float turn, float reach, float half_, float screw) {
-  float lap = 2. * half_;
-  float a, a1 = 1e5, t1 = turn;
-  if (uMirror > .5) {
-    float b = mod(at + half_, 2. * lap);
-    a = b < lap ? b - half_ : 2. * lap - half_ - b;
-    if (a > half_ - reach) a1 = lap - a;
-    else if (a < reach - half_) a1 = -lap - a;
-  } else {
-    float j = floor(at / lap + .5);
-    a = at - j * lap;
-    turn -= j * screw;
-    t1 = turn;
-    if (a > half_ - reach) { a1 = a - lap; t1 = turn - screw; }
-    else if (a < reach - half_) { a1 = a + lap; t1 = turn + screw; }
-  }
-  return vec4(a, turn, a1, t1);
-}
-// a frame across axis u: e1, e2 and u right-handed (contents.ts, across)
+// a frame across axis u: e1, e2 and u right-handed
 mat2x3 acrossOf(vec3 u) {
   vec3 e1 = normalize(cross(u, abs(u.y) < .9 ? vec3(0, 1, 0) : vec3(1, 0, 0)));
   return mat2x3(e1, cross(u, e1));
 }
-// the traveller's place, \`along\` its axis and \`offset\` out at \`turn\`
-vec4 placeOf(vec3 u, mat2x3 e, float along, float turn, float offset) {
-  return screwOf(u, along, e * (offset * vec2(cos(turn), sin(turn))));
-}
-// where a traveller is along its axis and round it at time T, brought into the room (travellerAt, then alongOf)
-vec4 travellerAt(vec4 A, vec4 B, float T, float W, float reach, float half_) {
-  // the screw goes with the slide, so that's on the slide's clock; its own turning (B.x turns a cycle) on W's
-  float screw = uScrew[int(B.w)];
-  return alongOf(A.z + A.w * 2. * half_ / PERIOD * T, A.y + (TAU * B.x * W + A.w * screw * T) / PERIOD, reach, half_, screw);
-}
-
 mat2 gFoldA, gFoldB;
 void atTime(float T) {
   gT = T;
-  if (uScene == 2) {
+  if (uScene == FRACTAL) {
     gFoldA = turn2(K_FOLD_A + .25 * K_FOLD_DRIFT * sin(T * BEAT * 2.));
     gFoldB = turn2(K_FOLD_B + .2 * K_FOLD_DRIFT * sin(T * BEAT + 1.));
   }
 }
 
 // ---- Things met whole, a room at a time ----
-// Marching past sparks, or through far rooms full of gel, takes many small steps. Instead, as the ray enters each
-// room, work out where it passes each spark (or far blob) once: how far along it comes closest, and how close.
-// That's exact in every geometry (passOf, from the renderer), and gives the hit, a soft edge and the glow around
-// it in one go. What it meets waits in a queue, nearest first, and is drawn when the march gets that far, so
-// it still sits in front of or behind the room's edges as it should.
+// Marching past thin things takes many small steps. Instead, as the ray enters each room, work out where it
+// passes each one once: how far along it comes closest, and how close. That's exact in every geometry, and gives
+// the hit, a soft edge and the glow around it in one go. What it meets waits in a queue, nearest first, and is drawn when the march gets that far, so
+// it still sits in front of or behind the fractal as it should.
 vec2 passOf(vec4 p, vec4 d, vec4 X); // from p heading d: how far along the ray it comes closest to X, and how close
 float halfChord(float near, float r); // half the length of the ray inside a ball of radius r it passes near from
 float fadeOf(float t);                // how much of a thing at ray distance t shows through the fog
@@ -401,7 +181,6 @@ vec3 chartOf(vec4 p);                 // a point of the space in the room's map,
 vec4 aheadOf(vec4 p, vec4 d, float s);
 vec2 aroundOf(vec4 p, vec3 u); // how far along axis u p is, and how far out from it, in room units // s room units along the ray from p heading d
 
-vec3 hue(float x);
 vec3 paintOf(float id);
 vec3 shifted(vec3 c, float away);
 
@@ -437,212 +216,15 @@ void reach(float t, inout vec3 sum, inout float clear) {
     qN--;
   }
 }
-// a shining thing's own light, by how squarely its surface faces you
-vec3 glowing(vec3 base, float facing) {
-  return base * (.6 + 1.1 * facing * facing) + vec3(1., .85, .6) * pow(facing, 8.) * .5 + base * pow(1. - facing, 2.) * .7;
-}
-
-// One spark's copy at X, seen along a ray that entered the room at ray distance t0 (unit: the renderer's units per
-// room unit) and crosses len room units of it.
-void spark(vec4 p, vec4 d, float len, float t0, float unit, vec4 X, float size, vec3 base, inout vec3 sum, inout float clear, inout vec3 glow) {
-  vec2 m = passOf(p, d, X);
-  if (m.x < -.3 || m.x > len + .3) return;
-  float t = t0 + max(m.x, 0.) * unit;
-  float fade = fadeOf(t), foot = footOf(t);
-  // smaller than half a screen pixel across: not drawn at all
-  if (2. * size < .5 * foot * uLevel || m.y >= size + foot * .5) return;
-  base = shifted(base, t / unit);
-  float s = m.x - halfChord(m.y, min(m.y + .001, size));
-  if (s < 0. || s >= len) return;
-  // a soft edge a pixel wide; smaller than a drawn pixel, faint in proportion
-  float cover = clamp((size - m.y) / foot + .5, 0., 1.) * min(1., 2. * size / foot);
-  float facing = sqrt(max(1. - m.y * m.y / (size * size), 0.));
-  meet(t0 + s * unit, cover * mix(FOG, glowing(base, facing), fade), cover, sum, clear);
-}
-// One gel ball's copy (a far blob, or the corners' gel): see-through, glowing inside, with a sheen at its rim.
-void gelBall(vec4 p, vec4 d, float len, float t0, float unit, vec4 X, float size, vec3 base, float gel, float sheen, inout vec3 sum, inout float clear) {
-  vec2 m = passOf(p, d, X);
-  if (m.y >= size) return;
-  float half_ = halfChord(m.y, size), s = m.x - half_;
-  if (s < 0. || s >= len) return;
-  float t = t0 + s * unit;
-  float fade = fadeOf(t);
-  base = shifted(base, t / unit);
-  float facing = sqrt(max(1. - m.y * m.y / (size * size), 0.));
-  float rim = pow(1. - facing, 3.);
-  float skin = mix(sheen, 1., rim * .6);           // the surface stops more at a glancing angle
-  float k = 1. - exp(-gel * 2. * half_);            // the gel inside
-  vec3 lit = base * (.45 + .55 * facing) + rim * base * .5 + vec3(.6) * pow(facing, 24.) * .4;
-  vec3 c = skin * lit + (1. - skin) * k * base * .7;
-  float a = 1. - (1. - skin) * (1. - k);
-  meet(t, mix(FOG * a, c, fade), a, sum, clear);
-}
-
-// Everything met whole in this room: the sparks, or (far off) the lava. Most of each axis's travellers are nowhere
-// near the ray, and a cheap look rules them out before any are placed: is the ray anywhere near the axis's
-// cylinder, and does it pass the stretch of the axis the traveller is at? Both are worked out in the room's map from
-// where the ray comes in and goes out, which in a curved room is a little bent, hence the margin.
-void meetRoom(vec4 p, vec4 d, float len, float t0, float unit, inout vec3 sum, inout float clear, inout vec3 glow) {
-  qN = 0;
-  if (fadeOf(t0) < .12) return; // lost in the fog
-  float T0 = uTime - uLag * t0 / unit;
-  float foot = footOf(t0 + len * unit);
-  vec3 q0 = chartOf(p), q1 = chartOf(aheadOf(p, d, len));
-  float bend = unit == 1. ? 0. : .1 * len + .05;
-  bool sparks = uScene == 1;
-  // how far from a traveller's centre the ray must come for it to matter: a spark's or a blob's size
-  float reach_ = (sparks ? ${glsl(MOTE)} * K_SPARK_SIZE + foot : ${glsl(BLOB_SIZE)}) + bend;
-  float W0 = uTwirl - uLag * t0 / unit;
-  for (int i = 0; i < uTravellers; i++) {
-    vec4 A = sparks ? MOTE_A[i] : BLOB_A[i % ${BLOBS.length}], B = sparks ? MOTE_B[i] : BLOB_B[i % ${BLOBS.length}];
-    vec4 ax = uAxis[int(B.w)];
-    vec3 u = ax.xyz;
-    A.x *= uWidth[int(B.w)];
-    if (sparks) {
-      // the sparks knob: how many to an axis, the last of them growing in as it's turned up; and their size and
-      // spread from the axis (only ever narrower than the room allows)
-      B.y *= K_SPARK_SIZE * clamp(K_SPARKS - float(i % ${MOTES_PER_AXIS}), 0., 1.);
-      if (B.y < 1e-4) continue;
-      A.x *= K_SPREAD;
-    }
-    float a0 = dot(q0, u), a1 = dot(q1, u);
-    // how close the ray comes to the axis
-    vec3 r0 = q0 - u * a0, rr = q1 - u * a1 - r0;
-    if (length(r0 + rr * clamp(-dot(r0, rr) / max(dot(rr, rr), 1e-9), 0., 1.)) > A.x + reach_) continue;
-    // and whether it passes the stretch of the axis the traveller's copies are at
-    vec4 c = travellerAt(A, B, T0, sparks ? W0 : T0, sparks ? B.y + foot : B.y, ax.w);
-    float lo = min(a0, a1) - reach_ - A.x, hi = max(a0, a1) + reach_ + A.x;
-    mat2x3 e = acrossOf(u);
-    vec3 base = sparks ? hue(fract(K_SPARK_HUE + K_SPARK_RANGE * B.z + T0 / PERIOD)) : paintOf(8. + B.z * .99);
-    for (int n = 0; n < 2; n++) {
-      float a = n == 0 ? c.x : c.z;
-      if (a < lo || a > hi) continue;
-      vec4 X = placeOf(u, e, a, n == 0 ? c.y : c.w, A.x);
-      if (sparks) spark(p, d, len, t0, unit, X, B.y, base, sum, clear, glow);
-      else gelBall(p, d, len, t0, unit, X, B.y, base, 2.2, .3, sum, clear);
-    }
-  }
-  if (!sparks) {
-    float size = uCornerSize * (1. + ${glsl(BREATHE)} * sin(T0 * BEAT * 6.));
-    vec3 base = paintOf(10. + fract(.5 + .5 * sin(T0 * BEAT * 4.)) * .99);
-    vec3 run = q1 - q0;
-    for (int c = 0; c < uCorners; c++) {
-      // only the corners the ray comes near
-      vec3 w = uCornerAt[c] - q0;
-      if (length(w - run * clamp(dot(w, run) / max(dot(run, run), 1e-9), 0., 1.)) > size + bend) continue;
-      gelBall(p, d, len, t0, unit, uCorner[c], size, base, 1.5, .22, sum, clear);
-    }
-  }
-}
-// The lava in the room the eye is in: marched, so its blobs melt together. As the ray comes into the room, the blob
-// copies and corners it passes anywhere near are found once (gatherLava) and kept; every point the march then
-// measures is a few plain distances. A blob the ray never comes near can't be hit, so leaving it out is safe.
-#define NEARBY 6
-vec4 nX[NEARBY];   // the blob copies near the ray
-vec2 nB[NEARBY];   // and their size and heat
-int nN = 0;
-vec4 cX[4];        // the corners near the ray
-int cN = 0;
-// where along the ray (ray distance) it is inside each one's bounding ball, a little bigger than the thing even
-// where it melts into another: outside all of them there's nothing to hit, and the march jumps to the next
-vec2 iv[NEARBY + 4];
-int iN = 0;
-void bound(vec2 m, float r, float t0, float unit) {
-  if (m.y >= r || iN == NEARBY + 4) return;
-  float h = halfChord(m.y, r);
-  for (int k = 0; k < NEARBY + 4; k++) if (k == iN) iv[k] = vec2(t0 + (m.x - h) * unit, t0 + (m.x + h) * unit);
-  iN++;
-}
-// how far the march can jump from ray distance t: 0 inside a bounding ball
-float lavaGap(float t) {
-  float next = 1e5;
-  for (int k = 0; k < NEARBY + 4; k++) {
-    if (k >= iN) break;
-    if (t >= iv[k].x && t <= iv[k].y) return 0.;
-    if (iv[k].x > t) next = min(next, iv[k].x - t);
-  }
-  return next;
-}
-float gCornerSize, gCornerTint;
-void gatherLava(vec4 p, vec4 d, float len, float t0, float unit) {
-  nN = 0;
-  cN = 0;
-  iN = 0;
-  float T0 = uTime - uLag * t0 / unit;
-  float far = ${glsl(BLOB_SIZE + MELT)};
-  // first the cheap look meetRoom takes, in the room's map, then the exact pass for what's left
-  vec3 q0 = chartOf(p), q1 = chartOf(aheadOf(p, d, len));
-  float bend = unit == 1. ? 0. : .1 * len + .05;
-  float reach_ = far + bend;
-  for (int i = 0; i < uTravellers; i++) {
-    vec4 A = BLOB_A[i], B = BLOB_B[i];
-    vec4 ax = uAxis[int(B.w)];
-    vec3 u = ax.xyz;
-    A.x *= uWidth[int(B.w)];
-    float a0 = dot(q0, u), a1 = dot(q1, u);
-    vec3 r0 = q0 - u * a0, rr = q1 - u * a1 - r0;
-    if (length(r0 + rr * clamp(-dot(r0, rr) / max(dot(rr, rr), 1e-9), 0., 1.)) > A.x + reach_) continue;
-    vec4 c = travellerAt(A, B, T0, T0, B.y + ${glsl(MELT * 0.25)}, ax.w);
-    float lo = min(a0, a1) - reach_ - A.x, hi = max(a0, a1) + reach_ + A.x;
-    mat2x3 e = acrossOf(u);
-    for (int n = 0; n < 2; n++) {
-      float a = n == 0 ? c.x : c.z;
-      if (a < lo || a > hi || nN == NEARBY) continue;
-      vec4 X = placeOf(u, e, a, n == 0 ? c.y : c.w, A.x);
-      vec2 m = passOf(p, d, X);
-      if (m.y > far || m.x < -far || m.x > len + far) continue;
-      for (int k = 0; k < NEARBY; k++) if (k == nN) { nX[k] = X; nB[k] = vec2(B.y, B.z); }
-      nN++;
-      bound(m, B.y + ${glsl(MELT * 0.25 + 0.03)}, t0, unit);
-    }
-  }
-  gCornerSize = uCornerSize * (1. + ${glsl(BREATHE)} * sin(T0 * BEAT * 6.));
-  gCornerTint = fract(.5 + .5 * sin(T0 * BEAT * 4.)) * .99;
-  vec3 run = q1 - q0;
-  for (int i = 0; i < uCorners; i++) {
-    if (cN == 4) break;
-    float r = gCornerSize + .05;
-    vec3 w = uCornerAt[i] - q0;
-    if (length(w - run * clamp(dot(w, run) / max(dot(run, run), 1e-9), 0., 1.)) > r + bend) continue;
-    vec2 m = passOf(p, d, uCorner[i]);
-    if (m.y > r || m.x < -r || m.x > len + r) continue;
-    for (int k = 0; k < 4; k++) if (k == cN) cX[k] = uCorner[i];
-    cN++;
-    bound(m, gCornerSize + .03, t0, unit);
-  }
-}
-vec2 lavaOf(vec3 q) {
-  vec4 p = liftOf(q);
-  float d = 1e5, heat = .5;
-  for (int k = 0; k < NEARBY; k++) {
-    if (k >= nN) break;
-    melt(d, heat, apartOf(gapOf(p, nX[k])) - nB[k].x, nB[k].y, ${glsl(MELT)});
-  }
-  vec2 h = vec2(d, 8. + clamp(heat, 0., .99));
-  float near = 1e5;
-  for (int k = 0; k < 4; k++) {
-    if (k >= cN) break;
-    near = min(near, gapOf(p, cX[k]));
-  }
-  float corner = apartOf(near) - gCornerSize;
-  if (corner < h.x) h = vec2(corner, 10. + gCornerTint);
-  return h;
-}
-
-// lava in the room the eye is in is marched, so its blobs melt together; anywhere further it's met whole, which
-// costs a fraction as much
-#define NEAR_LAVA .001
-
 // The fractal: a fold machine, seven times over. Each fold runs through stages, each weighted from off (0) to on
 // (1) by a knob, so the classic fractals are points in one space and it morphs smoothly between them:
 //   mirrors, one an axis (all three on: the same every way; some off: it leans, and grows spires one way)
 //   the sort (an octahedral fold: all three axes alike)
 //   the turns (drifting with time, so it slowly changes)
-//   a box fold and a ball fold (the Mandelbox's)
 //   then grown by K_GROW and pushed out.
 // What's left is measured against a ball, a block or beams (the Menger sponge's), mixed by the knobs: balls make
 // coral, blocks make citadels, beams make lattices. It's kept inside FRACTAL_EDGE of the centre, a ball there.
-vec2 fractalOf(vec3 q) {
+vec2 foldsOf(vec3 q) {
   // each fold grows (by K_GROW) and pushes, so unshrunk it reaches at most |push| / (grow − 1) out: shrink it
   // by at least enough to keep that inside FRACTAL_EDGE, or it would be cut off flat there
   vec3 push = vec3(K_PUSH_X, K_PUSH_Y, K_PUSH_Z);
@@ -662,15 +244,6 @@ vec2 fractalOf(vec3 q) {
     }
     p.xy = gFoldA * p.xy;
     p.yz = gFoldB * p.yz;
-    // the box fold: what's beyond ±1 on an axis is folded back in
-    if (K_BOX_FOLD > 0.) p = mix(p, clamp(p, -1., 1.) * 2. - p, K_BOX_FOLD);
-    // the ball fold: close in, turned inside out about a ball (and grown, which the distance must follow)
-    if (K_BALL_FOLD > 0.) {
-      float r2 = dot(p, p), k = r2 < .25 ? 4. : r2 < 1. ? 1. / r2 : 1.;
-      k = mix(1., k, K_BALL_FOLD);
-      p *= k;
-      s *= k;
-    }
     p = p * K_GROW - push;
     s *= K_GROW;
     trap = min(trap, dot(p, p));
@@ -683,12 +256,62 @@ vec2 fractalOf(vec3 q) {
   float d = mix(mix(ball, block, K_BLOCK), beams, K_BEAMS);
   // the folds stretch distances unevenly when they're only part on: then step a little short (by how far the
   // furthest from whole is, 4w(1 − w))
-  vec4 w4 = vec4(mirror, K_SORT), w2 = vec2(K_BOX_FOLD, K_BALL_FOLD).xyxy;
-  vec4 part = max(4. * w4 * (1. - w4), 4. * w2 * (1. - w2));
+  vec4 w4 = vec4(mirror, K_SORT);
+  vec4 part = 4. * w4 * (1. - w4);
   d = (1. - .2 * max(max(part.x, part.y), max(part.z, part.w))) * d / s / zoom;
   d = max(d, length(q) - ${glsl(FRACTAL_EDGE)});
   // its shade, from how close the folds came: smooth, with no wrap round the wheel to flicker from pixel to pixel
   return vec2(d, 30. + clamp(sqrt(trap) * .25, 0., .99));
+}
+
+// The building: a Menger sponge, loosened. A block (or tiers of blocks, stepped in as they rise) has tunnels
+// carved through it, three to a cell, each cell split in three again for the next level. Each part of that rule
+// is a knob: which ways the tunnels run (through the sides: windows; down: shafts), how wide they are, how
+// squashed they are up and down (storeys), how many levels (the last opening by the knob's fraction), and each
+// level shifted and turned against the last, drifting with the folds' drift, which is where it turns alien.
+// It's a handful of plain sums a level, cheaper than the folds. Half its width is .45, so its corners stay
+// inside FRACTAL_EDGE.
+vec2 archOf(vec3 q) {
+  float h = .45;
+  vec3 p = q / h;
+  // the tiers: setback 0 is one plain block; up to 1, four, each narrower and taller than the one before
+  float d = 1e5;
+  for (int k = 0; k < 4; k++) {
+    float fk = float(k);
+    float half_ = 1. - K_SETBACK * fk * .22;
+    float top = mix(1., -1. + .5 * (fk + 1.), K_SETBACK);
+    vec3 b = abs(p - vec3(0, (top - 1.) * .5, 0)) - vec3(half_, (top + 1.) * .5, half_);
+    d = min(d, length(max(b, 0.)) + min(max(b.x, max(b.y, b.z)), 0.));
+  }
+  // the carving, in a frame squashed up and down by the storeys (so its distances are divided by them)
+  vec3 c = vec3(p.x, p.y * K_STOREY, p.z);
+  mat2 twist = turn2(K_TWIST * .5);
+  float s = 1., won = 0.;
+  for (int i = 0; i < 4; i++) {
+    float fi = float(i);
+    if (fi >= K_LEVELS) break;
+    float open = clamp(K_LEVELS - fi, 0., 1.); // the last level's tunnels open by the knob's fraction
+    if (i > 0) c.xz = twist * c.xz;
+    vec3 off = K_SHIFT * (vec3(.31, .17, .53) * (fi + 1.) + .2 * K_FOLD_DRIFT * sin(gT * BEAT * vec3(1, 2, 1) + fi * vec3(1.3, .7, 2.1)));
+    vec3 a = mod(c * s + off, 2.) - 1.;
+    s *= 3.;
+    vec3 r = abs(1. - 3. * abs(a));
+    // a tunnel along each axis, where the other two are both far enough out; side ones off take the windows
+    // away, the ones down take the shafts away
+    float side = (1. - K_HOLES_SIDE) * 3., up = (1. - K_HOLES_UP) * 3.;
+    float tunnel = max(max(min(r.y, r.z) - side, min(r.x, r.y) - side), min(r.z, r.x) - up);
+    float cut = (tunnel - mix(2.05, 2. - K_WINDOWS, open)) / (s * K_STOREY);
+    if (cut > d) { d = cut; won = fi + 1.; }
+  }
+  // its shade: how high, and how deep the carving that made this surface went
+  return vec2(d * h, 30. + clamp(.45 * (p.y + 1.) * .5 + .12 * won, 0., .99));
+}
+// the fractal: the folds, the building, or (between) both, mixed; only what shows is worked out
+vec2 fractalOf(vec3 q) {
+  if (K_ARCHITECTURE <= 0.) return foldsOf(q);
+  if (K_ARCHITECTURE >= 1.) return archOf(q);
+  vec2 a = foldsOf(q), b = archOf(q);
+  return mix(a, b, K_ARCHITECTURE);
 }
 
 
@@ -696,8 +319,7 @@ vec2 fractalOf(vec3 q) {
 // Pillars: one down each axis, through the centre and out through the middle of a face. The glue carries the
 // middle of a face to the middle of its partner, axis onto axis, so each pillar runs on from room to room without
 // a break: a hallway without end in every direction an axis points. Pulses of light stream down them, a whole
-// number to a room, so they too run on through the walls. The renderers meet the pillars and the room's edges
-// whole (meetLines); the shapes at the centre are met whole here (meetShapes).
+// number to a room, so they too run on through the walls. The renderers meet the pillars whole (meetLines); the shapes at the centre are met whole here (meetShapes).
 float neonFade(float t); // how much of the neon shows at ray distance t (the renderer's units): it fades sooner
 vec3 rainbow(float h) { return clamp(abs(fract(h + vec3(0, 2. / 3., 1. / 3.)) * 6. - 3.) - 1., 0., 1.); }
 // the neon's colour at a hue: lit through, a little whiter in the core
@@ -793,16 +415,10 @@ vec2 bandsOf(vec2 g, float px) {
   float f = .5 + .5 * cos(TAU * g.x);
   return vec2(mix(f * f, .4, smoothstep(.2, .6, px)), g.x * .02);
 }
-// a Truchet tree: cells of quarter-circle arcs, some split in four, and some of those again (detail: how deep;
-// the last level grows in cell by cell). The splits and the tiles' turns are fixed; the flow moves them along.
-vec2 truchetOf(vec2 g, vec2 cells, float px) {
-  float level = 0.;
-  for (int i = 0; i < 4; i++) {
-    float p = .55 * clamp(K_DETAIL - float(i), 0., 1.);
-    if (p <= 0.) break;
-    if (hash2(mod(floor(g), cells) + float(i) * 31.7) >= p || px > .15) break;
-    g *= 2.; cells *= 2.; px *= 2.; level += 1.;
-  }
+// a Truchet tree: cells of quarter-circle arcs, some split in four, and some of those again (detail: how deep).
+// Which cells split is fixed; each splits over its own short stretch of the detail knob, the split tiles fading in
+// over the whole ones, so turning it (or letting it wander) never pops. The flow moves them along.
+vec2 truchetTile(vec2 g, vec2 cells, float px, float level) {
   vec2 c = mod(floor(g), cells);
   vec2 f = fract(g) - .5;
   if (hash2(c + 7.3 + level) > .5) f.x = -f.x;
@@ -811,17 +427,35 @@ vec2 truchetOf(vec2 g, vec2 cells, float px) {
   float lit = 1. - smoothstep(w - aa, w + aa, d);
   return vec2(mix(lit, .35, smoothstep(.15, .5, px)), level * .13 + hash2(c) * .06);
 }
+vec2 truchetOf(vec2 g, vec2 cells, float px) {
+  vec2 m = truchetTile(g, cells, px, 0.), last = m;
+  float shown = 1.; // how much of the level reached so far shows
+  for (int i = 0; i < 4; i++) {
+    float h = hash2(mod(floor(g), cells) + float(i) * 31.7);
+    if (h >= .55) break; // this cell stays whole
+    // its own point on the knob, somewhere in [i, i + .7], and from there .3 to grow in; too fine to see, it doesn't
+    shown *= clamp((K_DETAIL - float(i) - h / .55 * .7) / .3, 0., 1.) * smoothstep(.15, .08, px);
+    if (shown <= 0.) break;
+    g *= 2.; cells *= 2.; px *= 2.;
+    vec2 next = truchetTile(g, cells, px, float(i + 1));
+    m += shown * (next - last);
+    last = next;
+  }
+  return m;
+}
 // a Kali fold: each cell folded into itself again and again (detail: how many times), the fold's centre drifting
 // once and twice a cycle; lit where the fold's orbit comes close to the axes
 vec2 kaliOf(vec2 g, float px, float T) {
   vec2 p = abs(fract(g) * 2. - 1.); // a triangle wave: whole cells, mirrored, so no seams
   vec2 c = vec2(.62 + .16 * sin(T * BEAT * 2.), .52 + .16 * cos(T * BEAT));
-  float trap = 1e5, acc = 0.;
+  float trap = 1e5, acc = 0., n = K_DETAIL + 2.;
   for (int i = 0; i < 7; i++) {
-    if (float(i) >= K_DETAIL + 2.) break;
+    if (float(i) >= n) break;
     p = abs(p) / max(dot(p, p), .02) - c;
-    trap = min(trap, min(abs(p.x), abs(p.y)));
-    acc += length(p);
+    // the last fold counts by the knob's fraction, so turning it never pops
+    float w = clamp(n - float(i), 0., 1.);
+    trap = mix(trap, min(trap, min(abs(p.x), abs(p.y))), w);
+    acc += length(p) * w;
   }
   float lit = exp(-trap * 9.);
   return vec2(mix(lit, .3, smoothstep(.08, .3, px)), acc * .03);
@@ -831,6 +465,18 @@ vec2 patternOf(int k, vec2 uv, vec2 cells, float px, float T) {
   if (k == 0) return bandsOf(g, px);
   if (k == 1) return truchetOf(g, cells, px);
   return kaliOf(g, px, T);
+}
+// the pattern (k, and k + 1 by kf) at cells, and at one more cell along by af
+vec2 patternsOf(float k, float kf, vec2 uv, vec2 cells, float af, float px, float T) {
+  vec2 m = patternOf(int(k), uv, cells, px, T);
+  if (kf > .001) m = mix(m, patternOf(int(k) + 1, uv, cells, px, T), kf);
+  if (af > .001) {
+    vec2 more = cells + vec2(1, 0);
+    vec2 m2 = patternOf(int(k), uv, more, px, T);
+    if (kf > .001) m2 = mix(m2, patternOf(int(k) + 1, uv, more, px, T), kf);
+    m = mix(m, m2, af);
+  }
+  return m;
 }
 // A pillar's colour where the ray meets it: along (room units from the centre, half_ to the face), round (radians),
 // its axis, its radius, a pixel's size there, the time there and the flow's clock there.
@@ -843,15 +489,11 @@ vec3 pillarColour(float along, float round_, int axis, float R, float foot, floa
   float aspect = 2. * half_ / (TAU * R);
   float px = foot / (TAU * R) * n;
   float k = floor(K_PATTERN), kf = fract(K_PATTERN);
-  vec2 cells = vec2(max(1., floor(n * aspect + .5)), n);
-  vec2 m = patternOf(int(k), uv, cells, px, T);
-  if (kf > .001) m = mix(m, patternOf(int(k) + 1, uv, cells, px, T), kf);
-  if (nf > .001) {
-    vec2 cells2 = vec2(max(1., floor((n + 1.) * aspect + .5)), n + 1.);
-    vec2 m2 = patternOf(int(k), uv, cells2, px * (n + 1.) / n, T);
-    if (kf > .001) m2 = mix(m2, patternOf(int(k) + 1, uv, cells2, px * (n + 1.) / n, T), kf);
-    m = mix(m, m2, nf);
-  }
+  // the count along follows the thickness, so it too is two neighbouring counts mixed: as the thickness wanders,
+  // cells never pop in or out. Round, the count is the cells knob's own (n, and n + 1 by its fraction).
+  float al = max(1., n * aspect), al2 = max(1., (n + 1.) * aspect);
+  vec2 m = patternsOf(k, kf, uv, vec2(floor(al), n), fract(al), px, T);
+  if (nf > .001) m = mix(m, patternsOf(k, kf, uv, vec2(floor(al2), n + 1.), fract(al2), px * (n + 1.) / n, T), nf);
   // the colour runs down the pillar as before, a whole number of times a room; pulses stream along it
   float a = along / (2. * half_);
   float h0 = float(axis) * .17 + T / PERIOD + K_NEON_HUE;
@@ -867,46 +509,19 @@ vec3 pillarHue(float along, int axis, float T) {
   vec3 c = rainbow(fract(K_NEON_RUN * a + float(axis) * .17 + T / PERIOD + K_NEON_HUE));
   return c * c * 2.2 + .1;
 }
-// An edge's colour: each room around an edge sees it from its own side, so only the distance from its middle (x,
-// 0 there and 1 at the corners) is shared by all of them. Pulses run out from the middle, or in.
-vec3 edgeColour(float x, float T) {
-  float go = T / PERIOD * 8.;
-  float wave = .5 + .5 * cos(TAU * (2. * x - go));
-  float h = T / PERIOD + K_NEON_HUE + .5 + .15 * x;
-  if (uScene != 3) return paintOf(4.) * (.7 + .6 * wave);
-  return (rainbow(fract(h)) * rainbow(fract(h)) * 2.2 + .1) * (.35 + 1.2 * pow(wave, K_PULSE_SHARP));
-}
-
-vec2 contentsOf(vec3 q) {
-  if (uScene == 1) return vec2(1e5, 0.); // the sparks are met whole (meetRoom)
-  if (uScene == 2) return fractalOf(q);
-  return lavaOf(q);
-}
+// only the fractal is marched; the neon is all met whole
+vec2 contentsOf(vec3 q) { return fractalOf(q); }
 
 vec3 hue(float x) { return .55 + .45 * cos(6.2832 * x + vec3(0, 2.1, 4.2)); }
 vec3 paintOf(float id) {
-  if (id < 4.5) return vec3(.35, .8, 1.); // the edges
-  if (id < 9.) return mix(vec3(.85, .1, .35), vec3(1., .78, .2), fract(id)); // lava, by its heat
-  if (id < 11.) return mix(vec3(.2, .35, 1.), vec3(.55, .2, .95), fract(id)); // the corners' gel
-  if (id < 21.) return hue(fract(id));                                         // sparks
-  if (id >= 40.) return hue(fract(id));                                        // neon
   return mix(hue(K_FRACTAL_HUE + K_FRACTAL_BAND * fract(id) + uTime / PERIOD), vec3(.95, .9, .8), .3);    // the fractal: a narrow band, drifting
 }
-// how much a thing shines by itself rather than by the light: sparks fully
-float shineOf(float id) { return id > 19.5 && id < 21. ? 1. : 0.; }
-// how much light a thing's surface stops: the gels are see-through
-float solidOf(float id) { return id > 7.5 && id < 11. ? (id < 9. ? .3 : .22) : 1.; }
-// about how thick a thing is, in room units: once it's thinner than a pixel, it shows faint in proportion
-float sizeOf(float id) { return id < 9. ? .2 : id < 11. ? .3 : id < 21. ? ${glsl(MOTE)} : .06; }
-// how thick the gel is inside: how much it glows and dims what's behind it, per room unit
-float gelOf(float id) { return id < 9. ? 2.2 : id < 11. ? 1.5 : .9; }
 // the colour turned round the wheel (about grey) by uHue for every room unit away: far copies drift through hues
 vec3 shifted(vec3 c, float away) {
   float a = TAU * uHue * away;
   vec3 k = vec3(.57735);
   return c * cos(a) + cross(k, c) * sin(a) + k * dot(k, c) * (1. - cos(a));
 }
-// a thing's colour where the ray is now (the edges keep their own)
-vec3 tinted(float id) { return id < 5. ? paintOf(id) : shifted(paintOf(id), gAway); }
-vec3 shining(vec3 base, vec3 n, vec3 v) { return glowing(base, max(dot(n, -v), 0.)); }
+// a thing's colour where the ray is now
+vec3 tinted(float id) { return shifted(paintOf(id), gAway); }
 `

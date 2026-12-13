@@ -5,7 +5,7 @@
 // Nothing jumps: the value shown glides towards the setting, and with wander on, the setting itself drifts round
 // where it was put, each knob at its own slow, unrelated pace. Anything that sets a speed advances a clock
 // (main.ts), so turning it changes the pace, never the place.
-export type KnobScene = 'all' | 'fractal' | 'swarm' | 'neon'
+export type KnobScene = 'all' | 'fractal' | 'neon'
 export type Knob = {
   id: string
   scene: KnobScene
@@ -14,6 +14,13 @@ export type Knob = {
   max: number
   init: number // the real value it starts at
   power?: number // the curve from setting to value: value = min + (max − min)·setting^power
+  // how much of WANDER it wanders (1 if not given). The time shift doesn't: every room further away is that much
+  // further back in time, so a small drift in it scrubs far rooms back and forth through seconds of their time;
+  // the hue shift likewise spins far rooms' colours. Both stay where they're put.
+  wander?: number
+  // set at either end, it stays there: wandering off an end would work out something more (the architecture
+  // knob between its ends works out both the folds and the building). Near an end, it wanders only to the end.
+  endsStay?: boolean
 }
 
 export const KNOBS: Knob[] = [
@@ -26,8 +33,18 @@ export const KNOBS: Knob[] = [
     max: 0.5,
     init: 1 / 128,
     power: 3,
+    wander: 0,
   },
-  { id: 'hueShift', scene: 'all', name: 'hue shift (turn a room)', min: 0, max: 1 / 6, init: 1 / 24, power: 2 },
+  {
+    id: 'hueShift',
+    scene: 'all',
+    name: 'hue shift (turn a room)',
+    min: 0,
+    max: 1 / 6,
+    init: 1 / 24,
+    power: 2,
+    wander: 0,
+  },
 
   { id: 'foldA', scene: 'fractal', name: 'fold one', min: -1.2, max: 1.2, init: 0.3 },
   { id: 'foldB', scene: 'fractal', name: 'fold two', min: -1.2, max: 1.2, init: 0 },
@@ -45,18 +62,27 @@ export const KNOBS: Knob[] = [
   { id: 'mirrorY', scene: 'fractal', name: 'mirror y', min: 0, max: 1, init: 1 },
   { id: 'mirrorZ', scene: 'fractal', name: 'mirror z', min: 0, max: 1, init: 1 },
   { id: 'sort', scene: 'fractal', name: 'sort (all ways alike)', min: 0, max: 1, init: 1 },
-  { id: 'boxFold', scene: 'fractal', name: 'box fold', min: 0, max: 1, init: 0 },
-  { id: 'ballFold', scene: 'fractal', name: 'ball fold', min: 0, max: 1, init: 0 },
   // what it's built of: balls, blocks, beams
   { id: 'block', scene: 'fractal', name: 'blocks', min: 0, max: 1, init: 0 },
   { id: 'beams', scene: 'fractal', name: 'beams', min: 0, max: 1, init: 0 },
-
-  { id: 'sparks', scene: 'swarm', name: 'sparks', min: 0.25, max: 4, init: 4 },
-  { id: 'sparkSize', scene: 'swarm', name: 'size', min: 0.4, max: 3, init: 1 },
-  { id: 'spread', scene: 'swarm', name: 'spread', min: 0.15, max: 1, init: 1 },
-  { id: 'twirl', scene: 'swarm', name: 'twirl', min: -2, max: 2, init: 1 },
-  { id: 'sparkHue', scene: 'swarm', name: 'colour', min: 0, max: 1, init: 0 },
-  { id: 'sparkRange', scene: 'swarm', name: 'colour range', min: 0, max: 1, init: 1 },
+  // the building (a Menger sponge, loosened), and the knob that morphs the folds into it
+  {
+    id: 'architecture',
+    scene: 'fractal',
+    name: 'architecture (folds ↔ building)',
+    min: 0,
+    max: 1,
+    init: 0,
+    endsStay: true,
+  },
+  { id: 'windows', scene: 'fractal', name: 'windows', min: 0.4, max: 1.5, init: 1 },
+  { id: 'holesSide', scene: 'fractal', name: 'holes through the sides', min: 0, max: 1, init: 1 },
+  { id: 'holesUp', scene: 'fractal', name: 'shafts down', min: 0, max: 1, init: 1 },
+  { id: 'storey', scene: 'fractal', name: 'storeys', min: 1, max: 3, init: 1 },
+  { id: 'setback', scene: 'fractal', name: 'setbacks', min: 0, max: 1, init: 0 },
+  { id: 'levels', scene: 'fractal', name: 'levels', min: 1, max: 4, init: 3 },
+  { id: 'shift', scene: 'fractal', name: 'shift each level', min: 0, max: 1, init: 0 },
+  { id: 'twist', scene: 'fractal', name: 'turn each level', min: -1, max: 1, init: 0 },
 
   { id: 'pulses', scene: 'neon', name: 'pulses a room', min: 0, max: 6, init: 2 },
   { id: 'pulseSharp', scene: 'neon', name: 'pulse sharpness', min: 1, max: 12, init: 3 },
@@ -71,10 +97,6 @@ export const KNOBS: Knob[] = [
   { id: 'detail', scene: 'neon', name: 'pattern detail', min: 0, max: 4, init: 2 },
   { id: 'cells', scene: 'neon', name: 'pattern cells round', min: 1, max: 8, init: 3 },
   { id: 'flow', scene: 'neon', name: 'pattern flow (rooms a cycle)', min: -4, max: 4, init: 1 },
-
-  // the room's edges, in every scene: in neon they're neon too
-  { id: 'edges', scene: 'all', name: 'edges', min: 0, max: 1.5, init: 0 },
-  { id: 'edgeThick', scene: 'all', name: 'edge thickness', min: 0.004, max: 0.06, init: 0.014, power: 1.6 },
 ]
 export type KnobId = (typeof KNOBS)[number]['id']
 
@@ -89,8 +111,6 @@ export const PRESETS: Preset[] = [
       mirrorY: 1,
       mirrorZ: 1,
       sort: 1,
-      boxFold: 0,
-      ballFold: 0,
       block: 0,
       beams: 0,
       grow: 2,
@@ -101,6 +121,7 @@ export const PRESETS: Preset[] = [
       foldA: 0.3,
       foldB: 0,
       zoom: 1.7,
+      architecture: 0,
     },
   },
   {
@@ -111,8 +132,6 @@ export const PRESETS: Preset[] = [
       mirrorY: 1,
       mirrorZ: 1,
       sort: 1,
-      boxFold: 0,
-      ballFold: 0,
       block: 1,
       beams: 0,
       grow: 2.3,
@@ -123,6 +142,7 @@ export const PRESETS: Preset[] = [
       foldA: 0.08,
       foldB: 0.04,
       zoom: 1.6,
+      architecture: 0,
     },
   },
   {
@@ -133,8 +153,6 @@ export const PRESETS: Preset[] = [
       mirrorY: 1,
       mirrorZ: 1,
       sort: 1,
-      boxFold: 0,
-      ballFold: 0,
       block: 0.35,
       beams: 0.9,
       grow: 3,
@@ -145,28 +163,7 @@ export const PRESETS: Preset[] = [
       foldA: 0,
       foldB: 0,
       zoom: 1.5,
-    },
-  },
-  {
-    name: 'box and ball',
-    scene: 'fractal',
-    values: {
-      mirrorX: 0,
-      mirrorY: 0,
-      mirrorZ: 0,
-      sort: 0,
-      boxFold: 1,
-      ballFold: 1,
-      block: 0.6,
-      beams: 0,
-      grow: 2.1,
-      puff: 1.3,
-      pushX: 0.9,
-      pushY: 0.5,
-      pushZ: 0.7,
-      foldA: 0.5,
-      foldB: -0.4,
-      zoom: 2.2,
+      architecture: 0,
     },
   },
   {
@@ -177,8 +174,6 @@ export const PRESETS: Preset[] = [
       mirrorY: 0,
       mirrorZ: 0.4,
       sort: 0.3,
-      boxFold: 0.3,
-      ballFold: 0,
       block: 0.7,
       beams: 0.2,
       grow: 2.2,
@@ -189,6 +184,82 @@ export const PRESETS: Preset[] = [
       foldA: 0.7,
       foldB: 0.25,
       zoom: 1.8,
+      architecture: 0,
+    },
+  },
+  {
+    name: 'menger',
+    scene: 'fractal',
+    values: {
+      architecture: 1,
+      windows: 1,
+      holesSide: 1,
+      holesUp: 1,
+      storey: 1,
+      setback: 0,
+      levels: 3,
+      shift: 0,
+      twist: 0,
+    },
+  },
+  {
+    name: 'tower',
+    scene: 'fractal',
+    values: {
+      architecture: 1,
+      windows: 0.9,
+      holesSide: 1,
+      holesUp: 0,
+      storey: 2.2,
+      setback: 0.6,
+      levels: 3,
+      shift: 0,
+      twist: 0,
+    },
+  },
+  {
+    name: 'ziggurat',
+    scene: 'fractal',
+    values: {
+      architecture: 1,
+      windows: 0.7,
+      holesSide: 1,
+      holesUp: 0.3,
+      storey: 1.4,
+      setback: 1,
+      levels: 3,
+      shift: 0,
+      twist: 0,
+    },
+  },
+  {
+    name: 'arcology',
+    scene: 'fractal',
+    values: {
+      architecture: 1,
+      windows: 1.2,
+      holesSide: 1,
+      holesUp: 1,
+      storey: 1,
+      setback: 0.3,
+      levels: 3.5,
+      shift: 0.35,
+      twist: 0.25,
+    },
+  },
+  {
+    name: 'hive',
+    scene: 'fractal',
+    values: {
+      architecture: 1,
+      windows: 1.35,
+      holesSide: 0.8,
+      holesUp: 1,
+      storey: 1.6,
+      setback: 0,
+      levels: 4,
+      shift: 0.8,
+      twist: -0.6,
     },
   },
 ]
@@ -213,8 +284,10 @@ export const WANDER = 0.18 // how far either way a knob wanders from its setting
 // one frame: each knob glides towards its setting (or round it, wandering), dt seconds on, at time t
 export function stepKnobs(states: KnobState[], dt: number, t: number, wander: boolean) {
   const k = 1 - Math.exp(-GLIDE * dt)
-  for (const s of states) {
-    const aim = wander ? Math.min(1, Math.max(0, s.set + WANDER * Math.sin(t * s.rate * 2 * Math.PI + s.phase))) : s.set
+  for (const [i, s] of states.entries()) {
+    const knob = KNOBS[i]
+    const by = Math.min(WANDER * (knob.wander ?? 1), knob.endsStay ? Math.min(s.set, 1 - s.set) : Infinity)
+    const aim = wander ? Math.min(1, Math.max(0, s.set + by * Math.sin(t * s.rate * 2 * Math.PI + s.phase))) : s.set
     s.now += (aim - s.now) * k
   }
 }
