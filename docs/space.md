@@ -39,6 +39,35 @@ Bermuda's own improvements are done.
       the right size. On a 4K TV at 200% scaling, Poincaré was taking 16 ms at 2880×1620; it now settles near
       2200×1240. P shows the frame rate, the GPU time and the pixels drawn (`?stats` in the address does too).
   - `?space=1` (to 4) and `&still` in the address open a space, still.
+- 2026-12-12, later: the insides. What's in the room lives in `src/space/contents.ts`, one GLSL chunk that both
+  renderers include, so a scene works in every space. The first scenes (a ring, arrow and cube; an orrery) were
+  dropped the same day at the user's word: organic and fractal things show the spaces off better. C switches
+  scene (`?contents=swarm` in the address):
+  - **lava**: seven blobs that wander and melt together (a soft minimum), as see-through gel. Its surface stops a
+    little light, more at a glancing angle, and inside it glows and dims what's behind.
+  - **swarm**: motes on a grid of cells, one to a cell, wobbling, in a fat ring that swirls and heaves and
+    breathes. Sparse, so rays reach far. Where a mote would be smaller than a pixel, the cloud is drawn as a
+    glowing haze instead, so far swarms don't flicker. The cell's sides only bound the step (id 0, "nothing");
+    painting them as surfaces made a patchwork.
+  - **fractal**: an octahedral fold, turned and pushed out seven times; the turns drift, so it keeps reshaping.
+  - **Time shift (T)**: every scene is a function of time, worked out in the shader at each step, at
+    uTime − uLag × (room units the ray has come). Far copies show the room as it was, like light taking time to
+    arrive. T cycles 0, 0.25 (the default) and 1 s a room unit.
+  - **Passes round the sphere (L, 1–4)**: on the sphere a ray comes back to the eye after 2π. Passes 3 and 4 go
+    back through here, and show something new only because of the time shift. The fog thins with more passes.
+  - The flat renderer now works out exactly where a ray leaves the room, as the curved one does. Rays running
+    along a wall used to creep beside it until their steps ran out, leaving dark streaks. The darker bands that
+    remain with the edges off are the empty layer between the contents and the walls, lined up from room to room.
+    Next fix: contents that flow through the walls.
+  - Speed, 1440×810 before the automatic sharpness steps in (aim 9 ms): see-through gel is the dear part, as rays
+    go on through blob after blob. Flat lava 3.6 ms solid, 6.6 see-through; Seifert–Weber lava 7.3; the fractal
+    6.3 in the mirrored dodecahedron. Poincaré with two passes and lava, and the swarm in Seifert–Weber, settle
+    near 1100×630 and 1250×700. Helped by: time-only parts worked out once a step (`atTime`), contents skipped
+    beyond `REACH`, gel crossed in strides, faint surfaces shaded without their normal, and rays stopped once
+    less than 6% of the light gets through.
+  - Everything stays within `REACH` (1.25 room units; the room's inradius is √2), so nothing pokes through a wall.
+    `contents.test.ts` checks it: the lava against its real melted shape over time, the swarm's motes from its
+    cells, spread and heave, the fractal from its fold.
 - Files:
   - `space.html`: the page and its little bit of CSS
   - `src/space/lattice.ts`: the maths, pure and tested
@@ -60,6 +89,9 @@ Bermuda's own improvements are done.
   - The camera is brought home whenever it leaves the room around the origin.
 - Keys:
   - 1 / 2 / 3 / 4: the space
+  - C: what's inside
+  - T: the time shift
+  - L: passes round the sphere, 1 to 4 (Poincaré)
   - drag: look
   - W A S D: move
   - space / shift: up and down
@@ -108,7 +140,10 @@ Then the spaces, in this order:
 4. lens towers: a lens-shaped room, so the room shape has to come from the generators (the Dirichlet domain), not
    be built as a dodecahedron
 5. Weeks: the same, with an irregular room
-6. the warps, as a second layer that works in any space: the torus (inside a donut) and spin. See "Two layers"
+6. ~~the insides, first pass~~: scenes that move, shared by every space (2026-12-12): lava (see-through), swarm,
+   fractal, with the time shift by depth. Next for the insides: contents that flow through the walls, then each
+   copy its own universe (hue, turn, phase varying smoothly with where the copy sits in the unrolled space)
+7. the warps, as a second layer that works in any space: the torus (inside a donut) and spin. See "Two layers"
    in `docs/spaces.md`.
 
 Steps 1–3 below (knobs, room, music) wait until there are spaces worth turning knobs in.

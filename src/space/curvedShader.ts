@@ -1,9 +1,11 @@
+import { CONTENTS_GLSL, REACH } from './contents'
+
 // The picture in a curved space: a ray from the eye for every pixel, marched along a great circle (on the sphere)
 // or a hyperbolic line. Whenever the ray leaves the room through a face, that face's glue (curved.ts) carries its
 // point and direction back in through the partner face, and the march carries on. So the march never leaves the
 // room, and every copy of the room holds the same things, turned or mirrored as the gluing turns them.
 //
-// The room's things (a ring, an arrow, a cube) are small and drawn in the room's own map near O, where it's
+// The room's things (contents.ts) are small and drawn in the room's own map near O, where it's
 // nearly flat. The room's edges are true lines of the space, measured exactly.
 //
 // What keeps it quick:
@@ -12,7 +14,8 @@
 //   - where the ray will leave the room is worked out exactly, so an empty room takes a step or two, even for a
 //     ray that runs along a wall
 //   - the things are only measured when the ray is near them
-//   - on the sphere nothing is further than π, and anything past that is a copy seen again, so rays stop there
+//   - rays stop at uFar. On the sphere a ray comes back to the eye after 2π and repeats itself, so 2π is the most:
+//     up to π it meets every room once, and from π to 2π it meets them all again, from the far side
 export const MAX_FACES = 12
 
 export const CURVED_FRAGMENT = `#version 300 es
@@ -24,14 +27,13 @@ uniform float uK;         // +1 spherical, −1 hyperbolic
 uniform float uSize;      // how big the room's things are
 uniform float uEdges;     // 0 hides the room's edges
 uniform float uFog;       // how fast far rooms fade
-uniform mat3 uRing;       // the ring's spin
-uniform mat3 uCube;       // the cube's spin
+uniform float uFar;       // how far a ray goes
 uniform int uFaces;
 uniform vec4 uNormal[${MAX_FACES}];
 uniform mat4 uGlue[${MAX_FACES}];
 uniform float uPairCos[${MAX_FACES * MAX_FACES}]; // form of two faces' normals where they share an edge, else 2
 out vec4 outColour;
-
+${CONTENTS_GLSL}
 #define STEPS 200
 #define PI 3.14159265
 
@@ -49,27 +51,12 @@ vec3 mapOf(vec4 p) {
   return s > 1e-7 ? p.xyz * (d / s) : p.xyz;
 }
 
-// the things in the room, as in the flat room, scaled down to fit
-float segment(vec3 p, vec3 a, vec3 b) {
-  vec3 pa = p - a, ba = b - a;
-  return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0., 1.));
-}
-float torus(vec3 p, float big, float small) { return length(vec2(length(p.xz) - big, p.y)) - small; }
-float box(vec3 p, vec3 b) {
-  vec3 q = abs(p) - b;
-  return length(max(q, 0.)) + min(max(q.x, max(q.y, q.z)), 0.);
-}
-// distance and what was hit: 1 the ring, 2 the arrow, 3 the cube
+// the room's things (contents.ts), in room units: the flat room's size, scaled down to this room
 vec2 thingsOf(vec3 q) {
-  q /= uSize;
-  vec2 h = vec2(torus(uRing * q, .55, .11), 1.);
-  float arrow = min(segment(q, vec3(.25, 0, 0), vec3(.85, 0, 0)) - .05, length(q - vec3(.95, 0, 0)) - .13);
-  if (arrow < h.x) h = vec2(arrow, 2.);
-  float cube = box(uCube * (q - vec3(0, .45, .85)), vec3(.13)) - .02;
-  if (cube < h.x) h = vec2(cube, 3.);
+  vec2 h = contentsOf(q / uSize);
   return vec2(h.x * uSize * .85, h.y); // .85: the map is only nearly flat
 }
-#define REACH 1.25 // every thing lies within this many uSizes of O
+#define REACH ${REACH.toFixed(2)} // every thing lies within this many uSizes of O
 vec3 normalOf(vec3 q) {
   vec2 e = vec2(.0008 * uSize, 0);
   return normalize(vec3(
@@ -79,10 +66,18 @@ vec3 normalOf(vec3 q) {
 }
 vec3 colourOf(float id, float walls) {
   vec3 shift = .5 + .5 * cos(walls * .55 + vec3(0, 2.1, 4.2)); // each room further away a little further round
-  if (id < 1.5) return .55 + .45 * cos(uTime * .2 + vec3(0, 2.1, 4.2));
-  if (id < 2.5) return vec3(1., .45, .12);
-  if (id < 3.5) return vec3(.2, .9, .45);
-  return mix(vec3(.35, .8, 1.), shift, .45);
+  if (abs(id - 4.) < .5) return mix(vec3(.35, .8, 1.), shift, .45); // the edges
+  return paintOf(id);
+}
+
+// the light a surface sends back towards the eye, in the room's frame
+vec3 litOf(vec3 base, float id, vec3 n, vec3 v) {
+  vec3 light = normalize(vec3(.5, .8, -.35));
+  float diffuse = max(dot(n, light), 0.);
+  float spec = pow(max(dot(reflect(v, n), light), 0.), 32.);
+  float rim = pow(1. - max(dot(n, -v), 0.), 3.);
+  vec3 c = base * (.18 + .8 * diffuse) + spec * .6 + rim * base * .5;
+  return mix(c, shining(base, n, v), shineOf(id));
 }
 
 void main() {
@@ -92,9 +87,12 @@ void main() {
   d /= sqrt(form(d, d));
   vec3 fog = vec3(.015, .02, .04);
   vec3 glow = vec3(0);
-  vec3 colour = fog;
+  // what the ray has gathered so far, and how much light from further on still gets through
+  vec3 sum = vec3(0);
+  float clear = 1.;
+  bool inside = false; // passing through a thing it has already counted
   float t = 0., walls = 0.;
-  float far = uK > 0. ? PI : 9.;
+  float far = uFar;
   float pixel = 1.25 / uRes.y; // a pixel's width, as an angle
   float thin = .018 * uSize;   // the edges' radius
   for (int i = 0; i < STEPS; i++) {
@@ -137,39 +135,69 @@ void main() {
       }
       line = arcSin(sine);
     }
-    // the things, only measured up close
-    float r = fromO(p);
-    vec2 h = r > (REACH + .05) * uSize ? vec2(r - REACH * uSize, 0.) : thingsOf(mapOf(p));
-
-    float fade = exp(-t * uFog);
-    if (uK > 0.) fade *= smoothstep(far, .7 * far, t);
+    // the things, as they were when the light now arriving left them; only measured up close
     // how wide a pixel's ray has spread by t: once a far edge is thinner than that, draw it a pixel wide and
     // faint in proportion, instead of hitting and missing it from pixel to pixel
     float foot = pixel * abs(Sin(t));
+    gFoot = foot / uSize;
+    float r = fromO(p);
+    vec2 h = vec2(r - REACH * uSize, 0.);
+    if (r <= (REACH + .05) * uSize) {
+      atTime(uTime - uLag * t / uSize);
+      h = thingsOf(mapOf(p));
+    }
+
+    float fade = exp(-t * uFog);
+    if (uK > 0.) fade *= smoothstep(far, .7 * far, t);
     float thick = max(thin, foot);
     if (line < thick) {
-      colour = mix(fog, colourOf(4., walls) * 1.4, fade * thin / thick);
+      sum += clear * mix(fog, colourOf(4., walls) * 1.4, fade * thin / thick);
+      clear = 0.;
       break;
     }
-    if (h.x < max(.0006 * uSize, min(foot * .5, .3 * uSize))) {
-      vec3 q = mapOf(p);
+    float hit = max(.0006 * uSize, min(foot * .5, .3 * uSize));
+    // id 0 is no thing, only how far it's safe to step
+    bool near = h.x < hit && h.y > .5;
+    if (inside && !near) inside = false;
+    float by;
+    if (inside) {
+      // through a thing: inside the gel, it glows and dims what's behind, crossed in strides; near a thing
+      // thinner than a pixel, just get past it
+      by = max(abs(h.x), hit * .5);
+      if (h.x < 0.) {
+        by = max(by, .04 * uSize);
+        float k = 1. - exp(-gelOf(h.y) * by / uSize);
+        sum += clear * k * mix(fog, colourOf(h.y, walls) * .7, fade);
+        clear *= 1. - k;
+        if (clear < .06) break;
+      }
+    } else if (near) {
       vec3 base = colourOf(h.y, walls);
-      vec3 n = normalOf(q);
-      vec3 v = normalize(d.xyz - p.xyz * (d.w / p.w)); // the ray's heading, in the room's map
-      vec3 light = normalize(vec3(.5, .8, -.35));
-      float diffuse = max(dot(n, light), 0.);
-      float spec = pow(max(dot(reflect(v, n), light), 0.), 32.);
-      float rim = pow(1. - max(dot(n, -v), 0.), 3.);
-      colour = base * (.18 + .8 * diffuse) + spec * .6 + rim * base * .5;
-      // like the edges: a far thing thinner than a pixel shows faint in proportion
-      colour = mix(fog, colour, fade * min(1., .11 * uSize / foot));
-      break;
-    }
-    // step no further than the things or the edges, or just out of the room
-    float by = max(min(min(h.x, line - thick), exit + .0003 * uSize), .0004 * uSize);
+      // a far thing thinner than a pixel covers only part of it
+      float cover = min(1., sizeOf(h.y) * uSize / foot);
+      float solid = solidOf(h.y) * cover;
+      vec3 lit = base * .6;
+      // shade it properly only where it will show; faint far surfaces aren't worth six more measurements
+      if (clear * fade > .12) {
+        vec3 q = mapOf(p);
+        vec3 n = normalOf(q);
+        vec3 v = normalize(d.xyz - p.xyz * (d.w / p.w)); // the ray's heading, in the room's map
+        lit = litOf(base, h.y, n, v);
+        // a gel's surface stops more of the light at a glancing angle
+        solid = mix(solidOf(h.y), 1., pow(1. - max(dot(n, -v), 0.), 3.) * .6) * cover;
+      }
+      sum += clear * solid * mix(fog, lit, fade);
+      clear *= 1. - solid;
+      if (clear < .06) break;
+      inside = true;
+      by = max(abs(h.x), hit * .5);
+    } else
+      by = h.x;
+    // step no further than the edges, or just out of the room
+    by = max(min(min(by, line - thick), exit + .0003 * uSize), .0004 * uSize);
     // the edges' glow, gathered along the way
     if (uEdges > 0. && line < .3 * uSize) // further off, the glow is too faint to see
-      glow += colourOf(4., walls) * (.3 / uSize) * min(by, .05 * uSize) * exp(-line / (.042 * uSize)) * fade * min(1., thin / foot);
+      glow += clear * colourOf(4., walls) * (.3 / uSize) * min(by, .05 * uSize) * exp(-line / (.042 * uSize)) * fade * min(1., thin / foot);
     float c = Cos(by), s = Sin(by);
     vec4 np = c * p + s * d;
     d = c * d - uK * s * p;
@@ -181,7 +209,7 @@ void main() {
     d /= sqrt(form(d, d));
     if (t > far) break;
   }
-  colour += glow;
+  vec3 colour = sum + clear * fog + glow;
   colour = colour / (1. + colour);
   colour = pow(colour, vec3(1. / 2.2));
   outColour = vec4(colour, 1);
