@@ -10,6 +10,9 @@
 // seconds have passed since the last drop, so it doesn't seesaw. Never above the person's own setting.
 export const LEAST = 0.2
 export const TARGET_GPU = 9 / 1000 // seconds of GPU time per frame
+// on the wall (?wall): 30 frames a second, so a frame has 33 ms, and the aim leaves room under it
+export const WALL_GPU = 25 / 1000
+export const WALL_FPS = 30
 export const TARGET_FRAME = 1 / 50 // seconds between frames, when the GPU's time isn't known
 const WINDOW = 0.5
 const SETTLE = 3

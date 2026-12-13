@@ -31,11 +31,12 @@ export type Space = {
   edges: Edge[]
   inradius: number // the distance from O to every face
   mirrored: boolean
+  screw: number // how far a face's glue turns what crosses it, about the line through the two glued faces' centres
 }
 // An edge is where two faces meet. Its line is where both faces' forms are 0, so its distance comes from the two
 // faces' forms alone, which the march has already worked out: see toEdge.
 export type Edge = { faces: [number, number]; cos: number } // cos: form of the two faces' normals
-export type SpaceId = 'poincare' | 'seifert-weber' | 'mirrored'
+export type SpaceId = 'poincare' | 'seifert-weber' | 'mirrored' | 'projective'
 
 export const PHI = (1 + Math.sqrt(5)) / 2
 export const O: Vec4 = [0, 0, 0, 1]
@@ -176,7 +177,7 @@ function dodecahedral(id: SpaceId, name: string, k: K, dihedral: number, glue: '
   for (let i = 0; i < 12; i++)
     for (let j = i + 1; j < 12; j++)
       if (neighbours(i, j)) edges.push({ faces: [i, j], cos: form(normals[i], normals[j], k) })
-  return { id, name, k, faces, edges, inradius: r, mirrored: glue === 'mirror' }
+  return { id, name, k, faces, edges, inradius: r, mirrored: glue === 'mirror', screw: glue === 'mirror' ? 0 : glue }
 }
 
 export const SPACES: Space[] = [
@@ -254,4 +255,52 @@ export function homeFrame(space: Space, f: Frame): Frame {
     { pos: apply(m, f.pos), right: apply(m, f.right), up: apply(m, f.up), forward: apply(m, f.forward) },
     space.k,
   )
+}
+
+// Real projective space: the 3-sphere with every point glued to its opposite. The room is the half of the sphere
+// nearer O than −O (w ≥ 0): a ball π/2 deep, with one wall, the great sphere w = 0, glued to itself, each point to
+// the one opposite (−I). Two rooms fill the sphere. No edges and no corners: a ray that goes π comes back to the eye.
+export const PROJECTIVE: Space = {
+  id: 'projective',
+  name: 'Real projective space',
+  k: 1,
+  faces: [{ normal: [0, 0, 0, 1], glue: IDENTITY.map((x) => -x), partner: 0 }],
+  edges: [],
+  inradius: Math.PI / 2,
+  mirrored: false,
+  // −I is a slide of π along any line through O with a half turn about it: the axes' screw
+  screw: Math.PI,
+}
+
+// The room's lines, met whole by the shader as a ray enters the room (curvedShader.ts, meetLines): a pillar down
+// each axis (one from each opposite pair of faces, in the order contents.ts's furnish gives its axes), from the
+// middle of one face through O to the middle of its opposite, and every edge, between two corners that share two
+// faces. Each is a geodesic: the points C(s)·a + S(s)·u, for s from lo to hi, where a is on it and u is the unit
+// direction along it there (form(a, a) = k, form(u, u) = 1, form(a, u) = 0). axis is the pillar's, or −1.
+export type Line = { a: Vec4; u: Vec4; lo: number; hi: number; axis: number }
+export function linesOf(space: Space): Line[] {
+  const k = space.k
+  const r = space.inradius
+  const axes = ICOSAHEDRON.filter(
+    (u, i) => ICOSAHEDRON.findIndex((v) => u[0] + v[0] === 0 && u[1] + v[1] === 0 && u[2] + v[2] === 0) > i,
+  )
+  const pillars: Line[] = axes.map((u, axis) => ({ a: O, u: [...u, 0] as Vec4, lo: -r, hi: r, axis }))
+  if (space.id === 'projective') return pillars
+  const corners = cornersOf(r, k)
+  const edges: Line[] = []
+  corners.forEach((c, i) =>
+    corners.forEach((e, j) => {
+      if (j <= i || c.faces.filter((f) => e.faces.includes(f)).length < 2) return
+      // the direction from c towards e: e less its part along c, made unit
+      const toward = add(e.at, c.at, -form(e.at, c.at, k) / k)
+      edges.push({
+        a: c.at,
+        u: scale(toward, 1 / Math.sqrt(form(toward, toward, k))),
+        lo: 0,
+        hi: distance(c.at, e.at, k),
+        axis: -1,
+      })
+    }),
+  )
+  return [...pillars, ...edges]
 }

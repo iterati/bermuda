@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   apply,
+  C,
   cornersOf,
   distance,
   form,
@@ -8,10 +9,12 @@ import {
   homeOf,
   IDENTITY,
   inverse,
+  linesOf,
   look,
   move,
   multiply,
   O,
+  S,
   SPACES,
   START,
   tidy,
@@ -207,6 +210,37 @@ describe('the dodecahedral spaces', () => {
       const axes = [f.right, f.up, f.forward]
       axes.forEach((a, i) => axes.forEach((b, j) => expect(form(a, b, k)).toBeCloseTo(i === j ? 1 : 0, 7)))
       expect(distance(START.pos, move(START, 'forward', 0.7, k).pos, k)).toBeCloseTo(0.7, 12)
+    }
+  })
+})
+
+const add4 = (a: number[], b: number[]) => a.map((x, i) => x + b[i]) as [number, number, number, number]
+const scale4 = (a: number[], s: number) => a.map((x) => x * s)
+
+describe('the room as lines', () => {
+  it('has six pillars and thirty edges, each a true line of the space, lying on the room', () => {
+    for (const s of SPACES) {
+      const lines = linesOf(s)
+      expect(lines.filter((l) => l.axis >= 0)).toHaveLength(6)
+      expect(
+        lines.filter((l) => l.axis < 0),
+        s.id,
+      ).toHaveLength(30)
+      for (const l of lines) {
+        expect(form(l.a, l.a, s.k)).toBeCloseTo(s.k, 9)
+        expect(form(l.u, l.u, s.k)).toBeCloseTo(1, 9)
+        expect(form(l.a, l.u, s.k)).toBeCloseTo(0, 9)
+        // its ends and middle are in the room (on its surface or inside)
+        for (const t of [l.lo, l.hi, (l.lo + l.hi) / 2]) {
+          const x = add4(scale4(l.a, C(t, s.k)), scale4(l.u, S(t, s.k)))
+          for (const f of s.faces) expect(form(x, f.normal, s.k), s.id).toBeGreaterThan(-1e-9)
+        }
+        // an edge runs between two corners: its far end is on two faces
+        if (l.axis < 0) {
+          const x = add4(scale4(l.a, C(l.hi, s.k)), scale4(l.u, S(l.hi, s.k)))
+          expect(s.faces.filter((f) => Math.abs(form(x, f.normal, s.k)) < 1e-9).length).toBeGreaterThanOrEqual(3)
+        }
+      }
     }
   })
 })
