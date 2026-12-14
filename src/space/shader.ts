@@ -107,12 +107,12 @@ void meetLines(vec3 q, vec3 v, float len, float t0, inout vec3 sum, inout float 
 
 // the room's things (contents.ts)
 vec2 roomOf(vec3 q) { return contentsOf(q); }
+// the surface's facing, from four measurements at a tetrahedron's corners (each one is the whole shape, so fewer is
+// quicker to run and, on Direct3D, much quicker to compile)
 vec3 normalOf(vec3 q) {
-  vec2 e = vec2(.0015, 0);
-  return normalize(vec3(
-    roomOf(q + e.xyy).x - roomOf(q - e.xyy).x,
-    roomOf(q + e.yxy).x - roomOf(q - e.yxy).x,
-    roomOf(q + e.yyx).x - roomOf(q - e.yyx).x));
+  vec2 e = vec2(.0015, -.0015);
+  return normalize(e.xyy * roomOf(q + e.xyy).x + e.yyx * roomOf(q + e.yyx).x +
+                   e.yxy * roomOf(q + e.yxy).x + e.xxx * roomOf(q + e.xxx).x);
 }
 // how far along v from q the ray leaves the room, measured exactly, so a ray running along a wall leaves it in one
 // step instead of creeping beside it until its steps run out
@@ -175,16 +175,19 @@ void main() {
       meetLines(q, v, len, t, sum, clear, glow);
       if (uScene == NEON) meetShapes(vec4(q, 1.), vec4(v, 0.), len, t, 1., sum, clear, glow);
     }
-    // the fractal, as it was when the light now arriving left it; only measured up close
+    // the fractal, as it was when the light now arriving left it; only measured up close. The sponge is
+    // everywhere
     float rq = length(q);
     vec2 h = vec2(uScene == FRACTAL ? rq - REACH : 1e5, 0.);
-    if (uScene == FRACTAL && rq <= REACH + .05) {
+    if ((uScene == FRACTAL && rq <= REACH + .05) || uScene == SPONGE) {
       atTime(uTime - uLag * t);
       h = contentsOf(q);
     }
     // neon: everything in it was met whole as the ray came in; stop once it has faded
     if (uScene == NEON && clear * neonFade(t) < .02) break;
-    float far = exp(-t * .13);
+    float far = exp(-t * (uScene == SPONGE ? K_SPONGE_FOG : K_FRACTAL_FOG));
+    // too faint to show from here on: stop, rather than march on through copy after copy
+    if (uScene != NEON && clear * far < .03) break;
     float hit = max(.003, .0008 * (1. + t));
     // id 0 is no thing, only how far it's safe to step
     if (h.x < hit && h.y > .5) {
@@ -199,6 +202,17 @@ void main() {
         float spec = pow(max(dot(reflect(v, n), light), 0.), 32.);
         float rim = pow(1. - max(dot(n, -v), 0.), 3.);
         colour = base * (.18 + .8 * diffuse) + spec * .6 + rim * base * .5;
+        // inside the sponge: a lamp at the eye as well, and darker in the corners, so the tunnels read as
+        // tunnels going on in, level after level
+#if SCENE == SPONGE
+        {
+          float lamp = max(dot(n, -v), 0.);
+          float a1 = spongeOf(q + n * .1).x;
+          float ao = clamp(.3 + 7. * a1, .15, 1.);
+          float near = 1.6 / (1. + .35 * t * t); // the lamp fades with distance: near bright, far dim
+          colour = (base * (.05 + .3 * diffuse + lamp * near) + spec * .3 * near) * ao;
+        }
+#endif
       }
       reach(t, sum, clear);
       sum += clear * mix(fog, colour, far);

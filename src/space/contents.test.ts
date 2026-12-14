@@ -15,7 +15,7 @@ import {
   type Vec3,
 } from './contents'
 import { ICOSAHEDRON, PROJECTIVE, SPACES } from './curved'
-import { FLAT_ROOMS, insideOf } from './flat'
+import { FLAT_ROOMS, glueTurnOf, insideOf } from './flat'
 
 const same = (a: Vec3, b: Vec3) => a.every((x, i) => Math.abs(x - b[i]) < 1e-9)
 const neg = (a: Vec3): Vec3 => [-a[0], -a[1], -a[2]]
@@ -33,12 +33,26 @@ describe('contents', () => {
   it('gives the shader every number it needs', () => {
     expect(CONTENTS_GLSL).not.toMatch(/undefined|NaN/)
     // neon first: the page starts there
-    expect(SCENES.map((s) => s.id)).toEqual(['neon', 'fractal'])
+    expect(SCENES.map((s) => s.id)).toEqual(['neon', 'fractal', 'sponge'])
     expect(ROOMS).toHaveLength(10)
     for (const room of ROOMS) {
       expect(room.axes.length).toBeLessThanOrEqual(MAX_AXES)
       expect(room.halves).toHaveLength(room.axes.length)
     }
+  })
+
+  it('fits the sponge across every glue it calls exact: whole cells, quarter turns', () => {
+    const whole = (x: number) => Math.abs(x - Math.round(x)) < 1e-9
+    for (const room of FLAT_ROOMS) {
+      const { cell, exact } = flatFurnish(room)
+      const fits = room.faces.every((f) => {
+        const slide = f.normal.map((x) => (2 * f.dist * x) / cell)
+        const turn = glueTurnOf(f).flat()
+        return slide.every(whole) && turn.every(whole)
+      })
+      expect([room.id, fits]).toEqual([room.id, exact])
+    }
+    expect(ROOMS.filter((r) => r.exact)).toHaveLength(4)
   })
 
   it('has six axes, each through the centres of two opposite faces', () => {

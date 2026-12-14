@@ -217,6 +217,25 @@ Bermuda's own improvements are done.
     (`endsStay`). Presets: menger, tower, ziggurat, arcology, hive, beside the folds' coral, citadel, sponge and
     spires; G walks them all, so it morphs folds into buildings and back.
   - The live alpha on iterati.github.io (bermuda/space.html) is refreshed with every push.
+- 2026-12-14: the sponge, and a page that compiles in seconds.
+  - A third scene, the sponge (`spongeOf`): the whole space a Menger sponge, a cell every `Furnishing.cell`,
+    centred on the room's centre. Exact across the glues of the rhombic (cells of 2), truncated (S) and cube rooms
+    (2√2): their slides are whole cells and their turns quarter turns, which a test checks. The hexagonal prisms
+    and the curved spaces show seams (the hyperbolic ones bend it into curved tunnels, and look lovely).
+  - Openness (`K_OPEN`) is the corner block's share of its cell: a third is Menger's own; thinner, the beams
+    between corners stretch to stay joined, so the holes open and every beam is still a sponge with long windows.
+    (Pulling the blocks apart instead, scale past 3, turned it into a sea of floating dust.) Levels finer than a
+    pixel are left out. Depth fog, a lamp at the eye fading with distance, and each level its own colour.
+  - The walk (`walk.ts`, F in the sponge): down the lines through the cells' centres, open at every level, turning
+    at some crossings, glancing about so side tunnels come into view.
+  - Rays stop once fog leaves them under 3%, in every scene but neon; the fractal's "how far it shows" knob sets
+    its fog (0.18, was 0.13), so the far specks cost less.
+  - Direct3D (Chrome's default on Windows) took ~40 s to compile a program holding all three scenes, and pressing
+    1 could reset the GPU. Now each scene is its own program (`sceneFragment`, built the first time it's drawn),
+    normals take 4 measurements, not 6: 2–5 s. On the wall, set `chrome://flags/#use-angle` to Vulkan anyway.
+  - `?clean` starts without the panels; H now hides the knob panel too.
+  - The roadmap from here (post layer, solids, lattice and curvature interpolation, Bermuda ↔ Space, one UI, a
+    director) is in docs/roadmap.md.
 - Files:
   - `space.html`: the page and its little bit of CSS
   - `src/space/lattice.ts`: the maths, pure and tested

@@ -3,7 +3,7 @@
 //   flat: the rhombic dodecahedral and truncated octahedral spaces, and the turn spaces (flat.ts, shader.ts)
 //   curved: the Poincaré dodecahedral space, the mirrored dodecahedron and the Seifert–Weber space
 //     (curved.ts, curvedShader.ts)
-import { flatFurnish, furnish, LAP, PERIOD, SCENES, type Furnishing } from './contents'
+import { flatFurnish, furnish, LAP, PERIOD, SCENES, sceneFragment, type Furnishing } from './contents'
 import * as curved from './curved'
 import { CURVED_FRAGMENT, MAX_FACES } from './curvedShader'
 import {
@@ -26,6 +26,7 @@ import { BENCH_SIZE, benchRuns, newBench, stepBench, type BenchRun, type BenchSt
 import { adapt, sharpness, startFor, TARGET_FRAME, TARGET_GPU, WALL_FPS, WALL_GPU } from './sharpness'
 import { FRAGMENT, MAX_FLAT_FACES, VERTEX } from './shader'
 import { UPSCALE_FRAGMENT } from './upscale'
+import { snapped, stepWalk, type Vec3 as WalkVec } from './walk'
 
 const canvas = document.querySelector<HTMLCanvasElement>('#space')!
 const panel = document.querySelector<HTMLElement>('#panel')!
@@ -59,8 +60,12 @@ function link(fragment: string) {
       void fetch(`http://localhost:${port}/`, { method: 'POST', body: JSON.stringify(report) })
     })
 }
-const flat = link(FRAGMENT)
-const bent = link(CURVED_FRAGMENT)
+// one program a scene for each renderer (contents.ts, sceneFragment), built the first time it's drawn
+const programs = new Map<string, ReturnType<typeof link>>()
+const programOf = (fragment: string, kind: string) => {
+  const key = `${kind} ${state.scene}`
+  return programs.get(key) ?? programs.set(key, link(sceneFragment(fragment, state.scene))).get(key)!
+}
 const upscale = link(UPSCALE_FRAGMENT)
 
 // the scene is drawn into this, at the size the sharpness allows, then stretched to the screen (upscale.ts)
@@ -141,7 +146,7 @@ const state = {
   clock: 0,
   flow: 0, // the neon patterns' clock: seconds at their flow, so turning the flow knob never jumps them
   stats: params.get('stats') !== null, // P: frames a second, GPU time and pixels drawn
-  shown: true,
+  shown: params.get('clean') === null, // H: the panels; ?clean starts without them, as on the wall
 }
 
 // &k.<knob>=value in the address starts that knob there
@@ -163,6 +168,10 @@ function restart() {
   state.frame = curved.tidy(f, s.k)
 }
 restart()
+if (SCENES[state.scene].id === 'sponge') {
+  state.cam.pos = [0, 0, 0]
+  state.frame = curved.START
+}
 
 const density = () => Math.min(window.devicePixelRatio, 2)
 const fit = () => {
@@ -254,6 +263,12 @@ addEventListener('keydown', (e) => {
     if (pick.space && pick.space !== was) restart()
   } else if (k === 'c') {
     state.scene = (state.scene + 1) % SCENES.length
+    // into the sponge: to the room's centre, where its tunnels cross, so you're not inside the solid
+    if (inSponge()) {
+      state.cam.pos = [0, 0, 0]
+      walkDir = [0, 0, 1]
+      state.frame = curved.START
+    }
     buildKnobs()
   } else if (k === 'l') state.laps = state.laps === 1 ? 2 : 1
   else if (k === 't') nextPreset('lag', LAGS)
@@ -336,9 +351,31 @@ function measure(t: number, gpu: number[]) {
 }
 show()
 
+// the walk through the sponge (walk.ts): which way it's flying down the tunnels
+let walkDir: WalkVec = [0, 0, 1]
+const inSponge = () => SCENES[state.scene].id === 'sponge'
+function walkSponge(dt: number, t: number) {
+  const cam = state.cam
+  const cell = flatFurnished(state.choice.flat!).cell
+  const step = stepWalk(cam.pos as WalkVec, walkDir, cell, 0.5 * knob('speed') * dt, dt, Math.random)
+  cam.pos = step.pos
+  walkDir = step.dir
+  // look the way it's going, glancing about as it goes, so the side tunnels come into view
+  if (!dragging) {
+    const aimYaw = walkDir[1] === 0 ? Math.atan2(walkDir[0], walkDir[2]) : cam.yaw
+    const yawAim = aimYaw + Math.sin(t * 0.13) * 0.45
+    const by = Math.atan2(Math.sin(yawAim - cam.yaw), Math.cos(yawAim - cam.yaw))
+    const k = 1 - Math.exp(-1.2 * dt)
+    cam.yaw += by * k
+    cam.pitch += (walkDir[1] * 1.25 + Math.sin(t * 0.09) * 0.25 - cam.pitch) * k
+  }
+}
+
 function moveFlat(dt: number, t: number) {
   const cam = state.cam
-  if (state.fly && held.size === 0 && !dragging) {
+  const walking = state.fly && held.size === 0 && inSponge()
+  if (walking) walkSponge(dt, t)
+  else if (state.fly && held.size === 0 && !dragging) {
     cam.yaw += Math.sin(t * 0.11) * 0.12 * dt
     cam.pitch += (Math.sin(t * 0.07) * 0.35 - cam.pitch) * 0.2 * dt
   }
@@ -351,11 +388,16 @@ function moveFlat(dt: number, t: number) {
   if (held.has('a') || held.has('arrowleft')) go(right, -speed)
   if (held.has('space')) go([0, 1, 0], speed)
   if (held.has('shift')) go([0, 1, 0], -speed)
-  if (state.fly && held.size === 0) go(forward, 0.45 * dt)
+  if (state.fly && held.size === 0 && !walking) go(forward, 0.45 * dt)
   // back into the room, turned as the glue turns it (only ever about the up axis: flat.ts)
   const home = crossFlat(state.choice.flat!, cam.pos as [number, number, number])
   cam.pos = home.pos
-  cam.yaw += yawOf(home.turn)
+  const turned = yawOf(home.turn)
+  cam.yaw += turned
+  if (turned && walkDir[1] === 0) {
+    const a = Math.atan2(walkDir[0], walkDir[2]) + turned
+    walkDir = snapped([Math.sin(a), 0, Math.cos(a)])
+  }
 }
 
 function moveCurved(s: curved.Space, dt: number, t: number) {
@@ -378,7 +420,6 @@ function moveCurved(s: curved.Space, dt: number, t: number) {
 // what's in the room: the same uniforms in both programs. The shader works out where everything is, at each
 // point's own time. The room's axes tell it where the pillars cross the walls.
 function drawContents(u: (name: string) => WebGLUniformLocation | null, room: Furnishing) {
-  gl!.uniform1i(u('uScene'), state.scene)
   gl!.uniform1f(u('uHideHere'), state.hideHere ? 1 : 0)
   gl!.uniform1f(u('uLevel'), picture.width / canvas.width) // the drawn picture's pixels per screen pixel
   // a room is LAP room units across: the shader wants seconds a room unit
@@ -393,6 +434,7 @@ function drawContents(u: (name: string) => WebGLUniformLocation | null, room: Fu
   )
   gl!.uniform1fv(u('uScrew'), room.screws)
   gl!.uniform1f(u('uMirror'), room.mirrored ? 1 : 0)
+  gl!.uniform1f(u('uSpongeCell'), room.cell)
 }
 const flatFurnishings = new Map<FlatRoom, Furnishing>()
 const flatFurnished = (r: FlatRoom) => flatFurnishings.get(r) ?? flatFurnishings.set(r, flatFurnish(r)).get(r)!
@@ -415,7 +457,7 @@ const furnished = new Map<curved.Space, Furnishing>()
 const furnishingOf = (s: curved.Space) => furnished.get(s) ?? furnished.set(s, furnish(s)).get(s)!
 
 function drawFlat() {
-  const { program, u } = flat
+  const { program, u } = programOf(FRAGMENT, 'flat')
   gl!.useProgram(program)
   const f = frameOf(state.cam)
   gl!.uniform2f(u('uRes'), picture.width, picture.height)
@@ -446,7 +488,7 @@ function drawFlat() {
 }
 
 function drawCurved(s: curved.Space) {
-  const { program, u } = bent
+  const { program, u } = programOf(CURVED_FRAGMENT, 'curved')
   gl!.useProgram(program)
   const f = state.frame
   gl!.uniform2f(u('uRes'), picture.width, picture.height)

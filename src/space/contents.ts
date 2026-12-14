@@ -25,6 +25,7 @@ export const SCENES = [
     name: 'neon: pillars from room to room with light streaming down them, shapes turning and changing at the centre',
   },
   { id: 'fractal', name: 'fractal: folds of itself, or a building carved like a Menger sponge, slowly changing' },
+  { id: 'sponge', name: 'sponge: the whole space a Menger sponge, opened up, flown through down its tunnels' },
 ] as const
 export type SceneId = (typeof SCENES)[number]['id']
 
@@ -59,6 +60,24 @@ export type Furnishing = {
   halves: number[] // how far out each axis's faces are, in room units
   screws: number[] // how far each axis's glue turns what goes one room along it
   mirrored: boolean
+  // the sponge's cell: it repeats every this many room units along x, y and z, centred on the room's centre.
+  // exact: every glue slides by whole cells and turns by quarter turns, so the sponge runs on across the faces
+  // unbroken. Otherwise (the hexagonal prisms' third and sixth turns, and the curved spaces, where nothing
+  // scales) it shows seams at the faces
+  cell: number
+  exact: boolean
+}
+// The sponge's cell in a flat room: its glues' slides must be whole cells. The cube's are 2√2 straight along x,
+// y and z, so one cell a room. The rhombic dodecahedron's are (2, 2, 0) and its turns, so cells of 2. The
+// truncated octahedron's are S·(1, 1, 1) and S·(2, 0, 0) and their turns, so cells of S. The hexagonal prism's
+// sides slide 2√2 out at 60°, which no cubic cell fits.
+const CELLS: Record<FlatRoom['id'], { cell: number; exact: boolean }> = {
+  rhombic: { cell: 2, exact: true },
+  truncated: { cell: (2 * Math.SQRT2) / Math.sqrt(3), exact: true },
+  'half-turn': { cell: 2 * Math.SQRT2, exact: true },
+  'quarter-turn': { cell: 2 * Math.SQRT2, exact: true },
+  'third-turn': { cell: 2 * Math.SQRT2, exact: false },
+  'sixth-turn': { cell: 2 * Math.SQRT2, exact: false },
 }
 // A flat room: its axes are its pairs of faces, and its glues slide straight across, some with a turn.
 export function flatFurnish(room: FlatRoom): Furnishing {
@@ -68,6 +87,7 @@ export function flatFurnish(room: FlatRoom): Furnishing {
     halves: axes.map((f) => f.dist),
     screws: axes.map((f) => f.screw),
     mirrored: false,
+    ...CELLS[room.id],
   }
 }
 export const FLAT_ROOM = flatFurnish(RHOMBIC)
@@ -80,6 +100,8 @@ export function furnish(space: Space): Furnishing {
     halves: [0, 1, 2, 3, 4, 5].map(() => HALF),
     screws: [0, 1, 2, 3, 4, 5].map(() => space.screw),
     mirrored: space.mirrored,
+    cell: LAP,
+    exact: false,
   }
 }
 
@@ -124,11 +146,19 @@ const glsl = (x: number) => (Number.isInteger(x) ? `${x}.` : `${x}`)
 // The shader's half. Each renderer defines the geometry it asks for (liftOf, gapOf, apartOf, screwOf). Ids, for
 // the colour: 0 nothing (only a safe step), 30–30.99 the fractal (how deep it folded).
 const sceneIndex = (id: SceneId) => SCENES.findIndex((s) => s.id === id)
+// a renderer's fragment shader built for one scene: SCENE defined straight after the version line
+export const sceneFragment = (fragment: string, scene: number) =>
+  fragment.replace('#version 300 es\n', `#version 300 es\n#define SCENE ${scene}\n`)
 export const CONTENTS_GLSL = `
 ${KNOB_GLSL}
-uniform int uScene;
+// the scene is fixed when the program is built (SCENE, defined first: sceneFragment), one program a scene, so each
+// holds only its own scene's code: all three in one took Direct3D (Chrome's default on Windows) most of a minute
+// to compile
+const int uScene = SCENE;
 #define NEON ${sceneIndex('neon')}
 #define FRACTAL ${sceneIndex('fractal')}
+#define SPONGE ${sceneIndex('sponge')}
+uniform float uSpongeCell; // the sponge repeats every this many room units (Furnishing.cell)
 uniform float uFlow, uFlowRate; // the neon patterns' clock, seconds at their flow (rooms a cycle), and its rate now
 uniform float uHideHere; // 1: the room the eye is in is left empty, so only its copies show
 uniform float uLag;        // seconds of delay for every room unit a ray has come
@@ -509,11 +539,60 @@ vec3 pillarHue(float along, int axis, float T) {
   vec3 c = rainbow(fract(K_NEON_RUN * a + float(axis) * .17 + T / PERIOD + K_NEON_HUE));
   return c * c * 2.2 + .1;
 }
-// only the fractal is marched; the neon is all met whole
+// The sponge: a Menger sponge filling all of space, a cell every uSpongeCell, its centres on the room's centre
+// and the lattice through it. Each level folds the point into one of the 20 smaller blocks the cell keeps (abs,
+// then sorted so x ≥ y ≥ z): a corner, or the beam along z between two corners. The corners are K_OPEN across
+// (as a share of the cell); at a third that's Menger's own sponge, every block a cube. Thinner, the beams between
+// the corners stretch to keep them joined: the holes open wide, and every beam is still a sponge, its own holes
+// drawn out into long windows. The lines through the cells' centres along x, y and z stay open at every level,
+// which is where the walk flies. A level is left out once its blocks are thinner than a pixel (it would only
+// shimmer), and the last comes in by the levels knob's fraction, so nothing pops.
+float cubeOf(vec3 p) {
+  vec3 b = abs(p) - 1.;
+  return length(max(b, 0.)) + min(max(b.x, max(b.y, b.z)), 0.);
+}
+vec2 spongeOf(vec3 q) {
+  float h = .5 * uSpongeCell;
+  vec3 p = (mod(q + h, 2. * h) - h) / h;
+  float c = K_OPEN, L = 1. - 2. * c; // a corner's half-size, and a beam's half-length, as shares of the block's
+  float k = 1., n = K_SPONGE_LEVELS;
+  // no finer than a pixel: the levels whose corners would be under two pixels across are left out
+  n = min(n, log(max(gFoot, 1e-6) / (2. * h)) / log(c));
+  float d = cubeOf(p);
+  // which level carved the face it's near: each level's block lies inside the last, so the levels' distances only
+  // grow; the coarsest that reaches (nearly) the most is the one whose face this is
+  float won = 0., scale = 1.;
+  for (int i = 0; i < 5; i++) {
+    float fi = float(i);
+    if (fi >= n) break;
+    p = abs(p);
+    if (p.x < p.y) p.xy = p.yx;
+    if (p.x < p.z) p.xz = p.zx;
+    if (p.y < p.z) p.yz = p.zy;
+    p.xy = (p.xy - (1. - c)) / c;
+    // the corner, or the beam along z, whichever block it's nearer
+    p.z = p.z > L ? (p.z - (1. - c)) / c : p.z / L;
+    k /= c; // the beam is stretched along z, so 1/c is the most it's scaled by: the distance stays safe
+    scale *= c;
+    float di = mix(d, cubeOf(p) / k, clamp(n - fi, 0., 1.));
+    if (di > d + .03 * scale) won = fi + 1.;
+    d = max(d, di);
+  }
+  return vec2(d * h, 40. + clamp(won * .19, 0., .99));
+}
+// only the fractal and the sponge are marched; the neon is all met whole
+#if SCENE == SPONGE
+vec2 contentsOf(vec3 q) { return spongeOf(q); }
+#elif SCENE == NEON
+vec2 contentsOf(vec3 q) { return vec2(1e5, 0.); } // never asked: the neon is all met whole
+#else
 vec2 contentsOf(vec3 q) { return fractalOf(q); }
+#endif
 
 vec3 hue(float x) { return .55 + .45 * cos(6.2832 * x + vec3(0, 2.1, 4.2)); }
 vec3 paintOf(float id) {
+  // the sponge: each level its own colour, so the recursion reads as you look further in
+  if (id >= 40.) return mix(hue(K_SPONGE_HUE + K_SPONGE_BAND * fract(id) * 5. + uTime / PERIOD), vec3(.95, .9, .8), .15);
   return mix(hue(K_FRACTAL_HUE + K_FRACTAL_BAND * fract(id) + uTime / PERIOD), vec3(.95, .9, .8), .3);    // the fractal: a narrow band, drifting
 }
 // the colour turned round the wheel (about grey) by uHue for every room unit away: far copies drift through hues

@@ -5,7 +5,7 @@
 // Nothing jumps: the value shown glides towards the setting, and with wander on, the setting itself drifts round
 // where it was put, each knob at its own slow, unrelated pace. Anything that sets a speed advances a clock
 // (main.ts), so turning it changes the pace, never the place.
-export type KnobScene = 'all' | 'fractal' | 'neon'
+export type KnobScene = 'all' | 'fractal' | 'neon' | 'sponge'
 export type Knob = {
   id: string
   scene: KnobScene
@@ -56,6 +56,16 @@ export const KNOBS: Knob[] = [
   { id: 'puff', scene: 'fractal', name: 'puff', min: 0.8, max: 2.4, init: 1.6 },
   { id: 'zoom', scene: 'fractal', name: 'size', min: 2.6, max: 1.3, init: 1.7 },
   { id: 'fractalHue', scene: 'fractal', name: 'colour', min: 0, max: 1, init: 0 },
+  // fog: further copies fade sooner, and a ray stops once they're too faint to show (the far ones are only specks)
+  {
+    id: 'fractalFog',
+    scene: 'fractal',
+    name: 'how far it shows (far ↔ near)',
+    min: 0.06,
+    max: 0.5,
+    init: 0.18,
+    power: 1.5,
+  },
   { id: 'fractalBand', scene: 'fractal', name: 'colour range', min: 0, max: 0.6, init: 0.12 },
   // the fold machine: each fold's stages, each from off (0) to on (1), so one fractal morphs into another
   { id: 'mirrorX', scene: 'fractal', name: 'mirror x', min: 0, max: 1, init: 1 },
@@ -83,6 +93,13 @@ export const KNOBS: Knob[] = [
   { id: 'levels', scene: 'fractal', name: 'levels', min: 1, max: 4, init: 3 },
   { id: 'shift', scene: 'fractal', name: 'shift each level', min: 0, max: 1, init: 0 },
   { id: 'twist', scene: 'fractal', name: 'turn each level', min: -1, max: 1, init: 0 },
+
+  // the sponge: how open it is (a third is Menger's own), how many levels, how far you see, its colours
+  { id: 'open', scene: 'sponge', name: 'openness (Menger ↔ lattice)', min: 1 / 3, max: 0.16, init: 0.24 },
+  { id: 'spongeLevels', scene: 'sponge', name: 'levels', min: 1, max: 5, init: 4 },
+  { id: 'spongeFog', scene: 'sponge', name: 'depth (far ↔ near)', min: 0.04, max: 0.6, init: 0.2, power: 1.5 },
+  { id: 'spongeHue', scene: 'sponge', name: 'colour', min: 0, max: 1, init: 0.55 },
+  { id: 'spongeBand', scene: 'sponge', name: 'colour range, level to level', min: 0, max: 0.4, init: 0.2 },
 
   { id: 'pulses', scene: 'neon', name: 'pulses a room', min: 0, max: 6, init: 2 },
   { id: 'pulseSharp', scene: 'neon', name: 'pulse sharpness', min: 1, max: 12, init: 3 },

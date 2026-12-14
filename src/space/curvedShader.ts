@@ -98,12 +98,11 @@ vec2 thingsOf(vec3 q) {
   return vec2(h.x * uSize * .85, h.y);
 }
 #define REACH ${REACH.toFixed(2)} // the fractal lies within this many uSizes of O
+// four measurements at a tetrahedron's corners: quicker to run, and on Direct3D much quicker to compile, than six
 vec3 normalOf(vec3 q) {
-  vec2 e = vec2(.0008 * uSize, 0);
-  return normalize(vec3(
-    thingsOf(q + e.xyy).x - thingsOf(q - e.xyy).x,
-    thingsOf(q + e.yxy).x - thingsOf(q - e.yxy).x,
-    thingsOf(q + e.yyx).x - thingsOf(q - e.yyx).x));
+  vec2 e = vec2(.0008 * uSize, -.0008 * uSize);
+  return normalize(e.xyy * thingsOf(q + e.xyy).x + e.yyx * thingsOf(q + e.yyx).x +
+                   e.yxy * thingsOf(q + e.yxy).x + e.xxx * thingsOf(q + e.xxx).x);
 }
 vec3 colourOf(float id, float walls) {
   vec3 shift = .5 + .5 * cos(walls * .55 + vec3(0, 2.1, 4.2)); // each room further away a little further round
@@ -286,18 +285,19 @@ void main() {
     }
     float r = fromO(p);
     vec2 h = vec2(uScene == FRACTAL ? r - REACH * uSize : 1e5, 0.);
-    if (uScene == FRACTAL && r <= (REACH + .05) * uSize) {
+    if ((uScene == FRACTAL && r <= (REACH + .05) * uSize) || uScene == SPONGE) {
       atTime(uTime - uLag * t / uSize);
       h = thingsOf(mapOf(p));
     }
 
-    float fade = exp(-t * uFog);
+    // the fractal's fog is the space's own, thickened or thinned by its knob (.13 its old fog a room unit)
+    float fade = exp(-t * (uScene == SPONGE ? K_SPONGE_FOG / uSize : uScene == FRACTAL ? uFog * K_FRACTAL_FOG / .13 : uFog));
     if (uK > 0.) fade *= smoothstep(far, .7 * far, t);
     // neon: everything in it was met whole as the ray came in; stop once it has faded
     if (uScene == NEON) {
       fade *= exp(-t * uFog * K_REACH / .3);
       if (clear * fade < .02) break;
-    }
+    } else if (clear * fade < .03) break; // too faint to show from here on: stop marching
     float hit = max(.003 * uSize, min(foot * .5, .3 * uSize));
     // id 0 is no thing, only how far it's safe to step
     bool near = h.x < hit && h.y > .5;
