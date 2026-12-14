@@ -1,6 +1,7 @@
 import { KNOB_GLSL } from './knobs'
 import { ICOSAHEDRON, type Space } from './curved'
 import { RHOMBIC, type FlatRoom } from './flat'
+import { TONE_GLSL } from './post'
 
 // What's in the room: the same in every space and in every copy of the room. Both renderers (shader.ts, flat;
 // curvedShader.ts, curved) include CONTENTS_GLSL and ask contentsOf(q) for the distance to the nearest thing.
@@ -146,9 +147,12 @@ const glsl = (x: number) => (Number.isInteger(x) ? `${x}.` : `${x}`)
 // The shader's half. Each renderer defines the geometry it asks for (liftOf, gapOf, apartOf, screwOf). Ids, for
 // the colour: 0 nothing (only a safe step), 30–30.99 the fractal (how deep it folded).
 const sceneIndex = (id: SceneId) => SCENES.findIndex((s) => s.id === id)
-// a renderer's fragment shader built for one scene: SCENE defined straight after the version line
-export const sceneFragment = (fragment: string, scene: number) =>
-  fragment.replace('#version 300 es\n', `#version 300 es\n#define SCENE ${scene}\n`)
+// a renderer's fragment shader built for one scene and one kind of picture: SCENE and HDR (post.ts) defined
+// straight after the version line
+export const sceneFragment = (fragment: string, scene: number, hdr: boolean) =>
+  fragment.replace('#version 300 es\n', `#version 300 es\n#define SCENE ${scene}\n#define HDR ${hdr ? 1 : 0}\n`)
+// the distance in alpha for what's further than anything, or nothing at all, in room units
+export const FAR_DISTANCE = 30
 export const CONTENTS_GLSL = `
 ${KNOB_GLSL}
 // the scene is fixed when the program is built (SCENE, defined first: sceneFragment), one program a scene, so each
@@ -220,15 +224,18 @@ float qT[QUEUE]; // where, as ray distance
 vec3 qC[QUEUE];  // the light it sends, already times how much it covers
 float qA[QUEUE]; // how much light from behind it stops
 int qN = 0;
-void drawNow(vec3 c, float a, inout vec3 sum, inout float clear) {
+// each thing's distance, weighed by how much of the pixel it takes; t is the renderer's ray distance
+float gDepth = 0.;
+void drawNow(vec3 c, float a, float t, inout vec3 sum, inout float clear) {
   sum += clear * c;
+  gDepth += clear * a * t;
   clear *= 1. - a;
 }
 // the nearest QUEUE wait; anything further than all of them is drawn now, a little out of order
 void meet(float t, vec3 c, float a, inout vec3 sum, inout float clear) {
   if (qN == QUEUE) {
-    if (t >= qT[QUEUE - 1]) { drawNow(c, a, sum, clear); return; }
-    drawNow(qC[QUEUE - 1], qA[QUEUE - 1], sum, clear);
+    if (t >= qT[QUEUE - 1]) { drawNow(c, a, t, sum, clear); return; }
+    drawNow(qC[QUEUE - 1], qA[QUEUE - 1], qT[QUEUE - 1], sum, clear);
     qN--;
   }
   int at = qN;
@@ -241,7 +248,7 @@ void meet(float t, vec3 c, float a, inout vec3 sum, inout float clear) {
 void reach(float t, inout vec3 sum, inout float clear) {
   for (int n = 0; n < QUEUE; n++) {
     if (qN == 0 || qT[0] > t) break;
-    drawNow(qC[0], qA[0], sum, clear);
+    drawNow(qC[0], qA[0], qT[0], sum, clear);
     for (int i = 0; i < QUEUE - 1; i++) { qT[i] = qT[i + 1]; qC[i] = qC[i + 1]; qA[i] = qA[i + 1]; }
     qN--;
   }
@@ -588,6 +595,18 @@ vec2 contentsOf(vec3 q) { return vec2(1e5, 0.); } // never asked: the neon is al
 #else
 vec2 contentsOf(vec3 q) { return fractalOf(q); }
 #endif
+
+${TONE_GLSL}
+// what the scene writes, once the ray is done: its light and, as the picture can hold them (post.ts), either that
+// light as it is with the ray's distance in alpha, or tone mapped. unit: the renderer's ray distance to a room unit.
+vec4 sceneOut(vec3 colour, float clear, float unit) {
+#if HDR
+  float dist = min(gDepth / unit + clear * ${glsl(FAR_DISTANCE)}, ${glsl(FAR_DISTANCE)});
+  return vec4(max(colour, 0.), dist);
+#else
+  return vec4(toneOf(colour), 1);
+#endif
+}
 
 vec3 hue(float x) { return .55 + .45 * cos(6.2832 * x + vec3(0, 2.1, 4.2)); }
 vec3 paintOf(float id) {
