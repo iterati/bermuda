@@ -21,11 +21,23 @@ import {
 } from './flat'
 import { frameOf, type Camera } from './lattice'
 import { gpuTimer } from './gpuTimer'
-import { KNOBS, knobIndex, knobStates, PRESETS, knobValues, settingOf, stepKnobs, valueOf, type KnobId } from './knobs'
+import {
+  GRADES,
+  KNOBS,
+  knobIndex,
+  knobStates,
+  PRESETS,
+  knobValues,
+  settingOf,
+  stepKnobs,
+  valueOf,
+  type KnobId,
+  type Preset,
+} from './knobs'
 import { BENCH_SIZE, benchRuns, newBench, stepBench, type BenchRun, type BenchState } from './bench'
 import { adapt, sharpness, startFor, TARGET_FRAME, TARGET_GPU, WALL_FPS, WALL_GPU } from './sharpness'
 import { FRAGMENT, MAX_FLAT_FACES, VERTEX } from './shader'
-import { postFragment } from './post'
+import { POST_KNOBS, postLayer, type Look } from './post'
 import { snapped, stepWalk, type Vec3 as WalkVec } from './walk'
 
 const canvas = document.querySelector<HTMLCanvasElement>('#space')!
@@ -68,9 +80,10 @@ const programOf = (fragment: string, kind: string) => {
   const key = `${kind} ${state.scene}`
   return programs.get(key) ?? programs.set(key, link(sceneFragment(fragment, state.scene, hdr))).get(key)!
 }
-const post = link(postFragment(hdr))
+// bloom, tone map, grade and the rest, from that picture to the screen (post.ts)
+const post = postLayer(gl, link, hdr)
 
-// the scene is drawn into this, at the size the sharpness allows, then tone mapped and stretched to the screen (post.ts)
+// the scene is drawn into this, at the size the sharpness allows; the post pass takes it to the screen
 const picture = { texture: gl.createTexture(), frame: gl.createFramebuffer(), width: 0, height: 0 }
 function sizePicture(width: number, height: number) {
   if (width === picture.width && height === picture.height) return
@@ -212,8 +225,18 @@ function nextPresetOfScene() {
   if (!mine.length) return
   const next = mine[(mine.findIndex((p) => p.name === presetName) + 1) % mine.length]
   presetName = next.name
-  for (const [id, v] of Object.entries(next.values)) {
-    const i = KNOBS.findIndex((k) => k.id === id)
+  setPreset(next)
+}
+// M: the next grade, on any scene
+let gradeName = ''
+function nextGrade() {
+  const next = GRADES[(GRADES.findIndex((p) => p.name === gradeName) + 1) % GRADES.length]
+  gradeName = next.name
+  setPreset(next)
+}
+function setPreset(preset: Preset) {
+  for (const [id, v] of Object.entries(preset.values)) {
+    const i = knobIndex(id)
     state.knobs[i].set = settingOf(KNOBS[i], v)
   }
   showKnobs()
@@ -279,6 +302,7 @@ addEventListener('keydown', (e) => {
   else if (k === 'v') state.wander = !state.wander
   else if (k === 'r') resetKnobs()
   else if (k === 'g') nextPresetOfScene()
+  else if (k === 'm') nextGrade()
   else if (k === 'o') state.hideHere = !state.hideHere
   else if (k === 'f') state.fly = !state.fly
   else if (k === 'h') state.shown = !state.shown
@@ -323,7 +347,7 @@ function show() {
       PRESETS.some((p) => p.scene === SCENES[state.scene].id)
         ? ` · G next preset${presetName ? ` (now ${presetName})` : ''}`
         : ''
-    }<br>
+    } · M grade${gradeName ? ` (now ${gradeName})` : ''}<br>
     T time shift: ${lag() > 1e-4 ? `${share(lag())} of the ${PERIOD} s cycle a room (${(lag() * PERIOD).toFixed(2)} s)` : 'off'} · U hue shift: ${hueShift() > 1e-4 ? `${share(hueShift())} turn a room` : 'off'}${state.choice.space?.k === 1 ? ` · L passes round the sphere: ${state.laps}` : ''}<br>
     drag to look · W A S D to move · space / shift up and down · F ${state.fly ? 'stop drifting' : 'drift'}<br>
     O ${state.hideHere ? 'fill the room you’re in' : 'empty the room you’re in'} · [ ] sharpness (${state.scale}${drawn()}) · P speed · Enter full screen · H hide this<br>
@@ -651,15 +675,7 @@ requestAnimationFrame(function tick(now) {
   if (s) drawCurved(s)
   else drawFlat()
   gl.drawArrays(gl.TRIANGLES, 0, 3)
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-  gl.viewport(0, 0, canvas.width, canvas.height)
-  gl.useProgram(post.program)
-  gl.activeTexture(gl.TEXTURE0)
-  gl.bindTexture(gl.TEXTURE_2D, picture.texture)
-  gl.uniform1i(post.u('uImage'), 0)
-  gl.uniform2f(post.u('uFrom'), picture.width, picture.height)
-  gl.uniform2f(post.u('uTo'), canvas.width, canvas.height)
-  gl.drawArrays(gl.TRIANGLES, 0, 3)
+  post(picture, canvas, Object.fromEntries(POST_KNOBS.map((id) => [id, knob(id)])) as Look)
   timer.end()
   requestAnimationFrame(tick)
 })

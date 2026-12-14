@@ -104,7 +104,7 @@ export const KNOBS: Knob[] = [
   { id: 'pulses', scene: 'neon', name: 'pulses a room', min: 0, max: 6, init: 2 },
   { id: 'pulseSharp', scene: 'neon', name: 'pulse sharpness', min: 1, max: 12, init: 3 },
   { id: 'thick', scene: 'neon', name: 'thickness', min: 0.006, max: 0.14, init: 0.045, power: 1.6 },
-  { id: 'glow', scene: 'neon', name: 'glow', min: 0, max: 3, init: 1 },
+  { id: 'glow', scene: 'neon', name: 'glow', min: 0, max: 3, init: 0.5 }, // low: the bloom glows too
   { id: 'shapes', scene: 'neon', name: 'shapes', min: 0, max: 1.6, init: 1 },
   { id: 'neonHue', scene: 'neon', name: 'colour', min: 0, max: 1, init: 0 },
   { id: 'neonRun', scene: 'neon', name: 'colours down a pillar', min: 0, max: 3, init: 1 },
@@ -114,6 +114,20 @@ export const KNOBS: Knob[] = [
   { id: 'detail', scene: 'neon', name: 'pattern detail', min: 0, max: 4, init: 2 },
   { id: 'cells', scene: 'neon', name: 'pattern cells round', min: 1, max: 8, init: 3 },
   { id: 'flow', scene: 'neon', name: 'pattern flow (rooms a cycle)', min: -4, max: 4, init: 1 },
+
+  // the post layer (post.ts), on every scene. Those that can be off stay off when the knobs wander.
+  { id: 'exposure', scene: 'all', name: 'exposure', min: 0.25, max: 4, init: 1.4, power: 2, wander: 0 },
+  { id: 'bloom', scene: 'all', name: 'bloom', min: 0, max: 1.5, init: 0.5, endsStay: true },
+  { id: 'bloomThreshold', scene: 'all', name: 'bloom threshold', min: 0, max: 3, init: 0.8 },
+  { id: 'contrast', scene: 'all', name: 'contrast', min: 0.7, max: 1.5, init: 1.15 },
+  { id: 'saturation', scene: 'all', name: 'saturation', min: 0, max: 1.8, init: 1.25 },
+  { id: 'shadowHue', scene: 'all', name: 'shadow tint hue', min: 0, max: 1, init: 0.62 },
+  { id: 'shadowTint', scene: 'all', name: 'shadow tint', min: 0, max: 0.1, init: 0.008, endsStay: true },
+  { id: 'highlightHue', scene: 'all', name: 'highlight tint hue', min: 0, max: 1, init: 0.08 },
+  { id: 'highlightTint', scene: 'all', name: 'highlight tint', min: 0, max: 0.15, init: 0.02, endsStay: true },
+  { id: 'aberration', scene: 'all', name: 'chromatic aberration', min: 0, max: 0.012, init: 0.0015, endsStay: true },
+  { id: 'vignette', scene: 'all', name: 'vignette', min: 0, max: 0.8, init: 0.25, endsStay: true },
+  { id: 'grain', scene: 'all', name: 'grain', min: 0, max: 0.12, init: 0.02, endsStay: true },
 ]
 export type KnobId = (typeof KNOBS)[number]['id']
 
@@ -279,6 +293,53 @@ export const PRESETS: Preset[] = [
       twist: -0.6,
     },
   },
+]
+
+// Grades: presets of the post layer's knobs, for any scene
+const grade = (name: string, values: Record<string, number>): Preset => ({ name, scene: 'all', values })
+export const GRADES: Preset[] = [
+  grade('clean', {
+    exposure: 1.4,
+    bloom: 0.3,
+    bloomThreshold: 1.2,
+    contrast: 1.1,
+    saturation: 1.15,
+    shadowTint: 0,
+    highlightTint: 0,
+    aberration: 0,
+    vignette: 0,
+    grain: 0,
+  }),
+  // teal shadows and warm highlights, a soft bloom, grain
+  grade('film', {
+    exposure: 1.4,
+    bloom: 0.45,
+    bloomThreshold: 0.9,
+    contrast: 1.2,
+    saturation: 1,
+    shadowHue: 0.52,
+    shadowTint: 0.025,
+    highlightHue: 0.09,
+    highlightTint: 0.05,
+    aberration: 0.003,
+    vignette: 0.45,
+    grain: 0.045,
+  }),
+  // big bloom, loud colour, violet shadows and cyan highlights
+  grade('neon club', {
+    exposure: 1.3,
+    bloom: 0.9,
+    bloomThreshold: 0.5,
+    contrast: 1.3,
+    saturation: 1.5,
+    shadowHue: 0.75,
+    shadowTint: 0.025,
+    highlightHue: 0.52,
+    highlightTint: 0.04,
+    aberration: 0.004,
+    vignette: 0.35,
+    grain: 0.015,
+  }),
 ]
 
 export const valueOf = (k: Knob, setting: number) =>
