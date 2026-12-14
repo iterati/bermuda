@@ -236,6 +236,25 @@ Bermuda's own improvements are done.
   - `?clean` starts without the panels; H now hides the knob panel too.
   - The roadmap from here (post layer, solids, lattice and curvature interpolation, Bermuda ↔ Space, one UI, a
     director) is in docs/roadmap.md.
+- 2026-12-14: an HDR scene picture (roadmap phase 1, step 1).
+  - The scene is drawn into RGBA16F (`EXT_color_buffer_float`): linear light, not tone mapped, with the ray's
+    distance in alpha, in room units. It's weighed by how much of the pixel each thing takes; what's left over
+    counts as `FAR_DISTANCE` (30). The one tone map (`toneOf`, the same soft roll-off and gamma) is now in the post
+    pass, `post.ts`, which took over from `upscale.ts` and keeps its Catmull-Rom filter.
+  - Without float targets, or with `?ldr`, the picture is RGBA8 and the scene tone maps itself, as before. It has no
+    distance (alpha is 1), so later passes that need one must do without.
+  - Measured against the commit before, RTX 5070, Direct3D, headless Chrome, clock held still:
+    - Drawn 1:1 (1600×900), neon, fractal and sponge in spaces 1, 3 and 5 match to within 1/255; `?ldr` matches
+      exactly.
+    - Upscaled (1920×1080 starts at 0.98 sharpness), edges differ a little: the filter's taps now blend linear light
+      before the tone map. Mean under 0.7/255; 1–7% of values differ by more than 2.
+    - SwiftShader differs in about 1% of neon's values: some neon channels are a little below nought, and the old
+      `pow` of a negative was undefined (SwiftShader took its size, the GPU gave nought). Now they're held at nought.
+    - GPU time at 1080p, scene and post: within 0.2 ms of before in every run. The post pass alone: 0.05 ms. Neon in
+      Seifert–Weber takes 29–32 ms, before and after, over the 20 ms scene budget.
+    - Programs build in at most 4.5 s, as before.
+    - Vulkan: the 1:1 pictures match too, but its bench fails in headless Chrome ("shader failed"), before and
+      after, so there are no Vulkan timings.
 - Files:
   - `space.html`: the page and its little bit of CSS
   - `src/space/lattice.ts`: the maths, pure and tested
@@ -244,7 +263,7 @@ Bermuda's own improvements are done.
   - `src/space/flat.ts`: the flat rooms, as lists of faces and corners, each face with its screw (tested in
     `flat.test.ts`)
   - `src/space/knobs.ts`: the knobs, their ranges and glide (tested in `knobs.test.ts`)
-  - `src/space/upscale.ts`: stretches the drawn picture to the screen
+  - `src/space/post.ts`: tone maps the drawn picture and stretches it to the screen (tested in `post.test.ts`)
   - `src/space/main.ts`: the camera, keys, drag-to-look, drift and drawing
   - `vite.config.ts`: builds both pages. This is the only shared file it touches.
 - What it does:

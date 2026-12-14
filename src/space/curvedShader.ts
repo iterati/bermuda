@@ -317,8 +317,7 @@ void main() {
         lit = litOf(base, n, v);
       }
       reach(t, sum, clear);
-      sum += clear * cover * mix(fog, lit, fade);
-      clear *= 1. - cover;
+      drawNow(cover * mix(fog, lit, fade), cover, t, sum, clear);
       if (clear < .06) break;
       past = true;
       by = max(abs(h.x), hit * .5);
@@ -339,8 +338,6 @@ void main() {
   }
   reach(1e9, sum, clear);
   vec3 colour = sum + clear * fog + glow;
-  colour = colour / (1. + colour);
-  colour = pow(colour, vec3(1. / 2.2));
-  outColour = vec4(colour, 1);
+  outColour = sceneOut(colour, clear, uSize);
 }
 `

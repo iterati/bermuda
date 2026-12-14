@@ -215,8 +215,7 @@ void main() {
 #endif
       }
       reach(t, sum, clear);
-      sum += clear * mix(fog, colour, far);
-      clear = 0.;
+      drawNow(mix(fog, colour, far), 1., t, sum, clear);
       break;
     }
     float by = h.x;
@@ -228,9 +227,7 @@ void main() {
   }
   reach(1e9, sum, clear);
   vec3 colour = sum + clear * fog + glow;
-  colour = colour / (1. + colour);        // soft roll-off
-  colour = pow(colour, vec3(1. / 2.2));
-  outColour = vec4(colour, 1);
+  outColour = sceneOut(colour, clear, 1.);
 }
 `
 

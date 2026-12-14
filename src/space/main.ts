@@ -25,7 +25,7 @@ import { KNOBS, knobIndex, knobStates, PRESETS, knobValues, settingOf, stepKnobs
 import { BENCH_SIZE, benchRuns, newBench, stepBench, type BenchRun, type BenchState } from './bench'
 import { adapt, sharpness, startFor, TARGET_FRAME, TARGET_GPU, WALL_FPS, WALL_GPU } from './sharpness'
 import { FRAGMENT, MAX_FLAT_FACES, VERTEX } from './shader'
-import { UPSCALE_FRAGMENT } from './upscale'
+import { postFragment } from './post'
 import { snapped, stepWalk, type Vec3 as WalkVec } from './walk'
 
 const canvas = document.querySelector<HTMLCanvasElement>('#space')!
@@ -60,21 +60,24 @@ function link(fragment: string) {
       void fetch(`http://localhost:${port}/`, { method: 'POST', body: JSON.stringify(report) })
     })
 }
+// the scene is drawn in high dynamic range where the machine can draw into floats (post.ts); ?ldr does without
+const hdr = gl.getExtension('EXT_color_buffer_float') !== null && !new URLSearchParams(location.search).has('ldr')
 // one program a scene for each renderer (contents.ts, sceneFragment), built the first time it's drawn
 const programs = new Map<string, ReturnType<typeof link>>()
 const programOf = (fragment: string, kind: string) => {
   const key = `${kind} ${state.scene}`
-  return programs.get(key) ?? programs.set(key, link(sceneFragment(fragment, state.scene))).get(key)!
+  return programs.get(key) ?? programs.set(key, link(sceneFragment(fragment, state.scene, hdr))).get(key)!
 }
-const upscale = link(UPSCALE_FRAGMENT)
+const post = link(postFragment(hdr))
 
-// the scene is drawn into this, at the size the sharpness allows, then stretched to the screen (upscale.ts)
+// the scene is drawn into this, at the size the sharpness allows, then tone mapped and stretched to the screen (post.ts)
 const picture = { texture: gl.createTexture(), frame: gl.createFramebuffer(), width: 0, height: 0 }
 function sizePicture(width: number, height: number) {
   if (width === picture.width && height === picture.height) return
   Object.assign(picture, { width, height })
   gl!.bindTexture(gl!.TEXTURE_2D, picture.texture)
-  gl!.texImage2D(gl!.TEXTURE_2D, 0, gl!.RGBA8, width, height, 0, gl!.RGBA, gl!.UNSIGNED_BYTE, null)
+  const [format, type] = hdr ? [gl!.RGBA16F, gl!.HALF_FLOAT] : [gl!.RGBA8, gl!.UNSIGNED_BYTE]
+  gl!.texImage2D(gl!.TEXTURE_2D, 0, format, width, height, 0, gl!.RGBA, type, null)
   gl!.texParameteri(gl!.TEXTURE_2D, gl!.TEXTURE_MIN_FILTER, gl!.LINEAR)
   gl!.texParameteri(gl!.TEXTURE_2D, gl!.TEXTURE_MAG_FILTER, gl!.LINEAR)
   gl!.texParameteri(gl!.TEXTURE_2D, gl!.TEXTURE_WRAP_S, gl!.CLAMP_TO_EDGE)
@@ -650,12 +653,12 @@ requestAnimationFrame(function tick(now) {
   gl.drawArrays(gl.TRIANGLES, 0, 3)
   gl.bindFramebuffer(gl.FRAMEBUFFER, null)
   gl.viewport(0, 0, canvas.width, canvas.height)
-  gl.useProgram(upscale.program)
+  gl.useProgram(post.program)
   gl.activeTexture(gl.TEXTURE0)
   gl.bindTexture(gl.TEXTURE_2D, picture.texture)
-  gl.uniform1i(upscale.u('uImage'), 0)
-  gl.uniform2f(upscale.u('uFrom'), picture.width, picture.height)
-  gl.uniform2f(upscale.u('uTo'), canvas.width, canvas.height)
+  gl.uniform1i(post.u('uImage'), 0)
+  gl.uniform2f(post.u('uFrom'), picture.width, picture.height)
+  gl.uniform2f(post.u('uTo'), canvas.width, canvas.height)
   gl.drawArrays(gl.TRIANGLES, 0, 3)
   timer.end()
   requestAnimationFrame(tick)
