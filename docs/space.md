@@ -255,6 +255,18 @@ Bermuda's own improvements are done.
     - Programs build in at most 4.5 s, as before.
     - Vulkan: the 1:1 pictures match too, but its bench fails in headless Chrome ("shader failed"), before and
       after, so there are no Vulkan timings.
+- 2026-12-14: bloom, AgX and a grade (roadmap phase 1, step 2).
+  - `post.ts`: a soft threshold, then 5 half-size levels (13 taps down, weighed against fireflies on the first; a
+    3×3 tent up, added level by level). Then one composite pass: Catmull-Rom upscale plus bloom, exposure, AgX,
+    grade (contrast, saturation, shadow and highlight tints), chromatic aberration, vignette, grain and dither.
+    Aberration takes the whole chain up to the grade three times over, for red, green and blue.
+  - With an 8-bit picture (`?ldr`) there's no bloom, exposure or AgX: the scene's own roll-off, then the grade on.
+  - Twelve new knobs on every scene; exposure doesn't wander, and bloom, tints, aberration, vignette and grain stay
+    off when set to nought. M steps through the grades: clean, film, neon club. The knob panel now scrolls.
+  - Neon's `glow` starts at 0.5 (was 1), so it doesn't double up with the bloom.
+  - Measured, RTX 5070, Direct3D, headless Chrome, 1920×1080 drawn 1:1: the post passes alone 0.1–0.2 ms (budget
+    1.5), with everything on. Neon in the rhombic space, fractal in Poincaré and the sponge in Seifert–Weber take no
+    measurably longer than before, and their first frame (which builds the programs) came within 0.5 s of before.
 - Files:
   - `space.html`: the page and its little bit of CSS
   - `src/space/lattice.ts`: the maths, pure and tested
@@ -263,7 +275,7 @@ Bermuda's own improvements are done.
   - `src/space/flat.ts`: the flat rooms, as lists of faces and corners, each face with its screw (tested in
     `flat.test.ts`)
   - `src/space/knobs.ts`: the knobs, their ranges and glide (tested in `knobs.test.ts`)
-  - `src/space/post.ts`: tone maps the drawn picture and stretches it to the screen (tested in `post.test.ts`)
+  - `src/space/post.ts`: bloom, tone map, grade and the stretch to the screen (tested in `post.test.ts`)
   - `src/space/main.ts`: the camera, keys, drag-to-look, drift and drawing
   - `vite.config.ts`: builds both pages. This is the only shared file it touches.
 - What it does:
